@@ -10,6 +10,15 @@ def boolVal (b : Bool) : Value := .nat (if b then 1 else 0)
 def ioOk (v w : Value) : M Value :=
   allocObj (.ctor 0 `EStateM.Result.ok #[v, w])
 
+/-- 建立 `EST.Out.error err`（tag 1）。 -/
+private def ioErr (err w : Value) : M Value :=
+  allocObj (.ctor 1 `EST.Out.error #[err, w])
+
+/-- 建立 `IO.Error.userError msg` 的錯誤結果。 -/
+private def ioUserError (msg : String) (w : Value) : M Value := do
+  let e ← allocObj (.ctor 0 `IO.Error.userError #[.str msg])
+  ioErr e w
+
 /-- 建立 `IO.FS.Stream`。欄位順序：flush, read, write, getLine, putStr, isTty。 -/
 private def mkStream (putStr getLine : Value) : M Value :=
   allocObj (.ctor 0 `IO.FS.Stream.mk #[.nat 0, .nat 0, .nat 0, getLine, putStr, .nat 0])
@@ -199,6 +208,28 @@ private def registry : Array Entry := #[
       let b ← bytesArg args 0 "ByteArray.push"
       let v ← natArg args 1 "ByteArray.push"
       pure (.bytes (b.push (UInt8.ofNat v)))⟩,
+  ⟨"IO.getEnv", fun args => do
+      let key ← strArg args 0 "IO.getEnv"
+      let h ← get
+      match h.env.find? (fun p => p.1 == key) with
+      | some (_, v) => allocObj (.ctor 1 `Option.some #[.str v])
+      | none => pure (.nat 0)⟩,
+  ⟨"IO.FS.readFile", fun args => do
+      let path ← strArg args 0 "IO.FS.readFile"
+      let w := args.getD 1 .irrelevant
+      let h ← get
+      match h.files.find? path with
+      | some content => ioOk (.str content) w
+      | none => ioUserError s!"no such file or directory: {path}" w⟩,
+  ⟨"IO.FS.writeFile", fun args => do
+      let path ← strArg args 0 "IO.FS.writeFile"
+      let content ← strArg args 1 "IO.FS.writeFile"
+      let w := args.getD 2 .irrelevant
+      modify fun h => { h with files := h.files.insert path content }
+      ioOk (.nat 0) w⟩,
+  ⟨"IO.Process.exit", fun args => do
+      let code ← natArg args 1 "IO.Process.exit"
+      throw s!"[離開] {code}"⟩,
   ⟨"Array.get!", arrGet⟩,
   ⟨"Array.getInternalBorrowed", arrGet⟩,
   ⟨"Array.getInternal", arrGet⟩,
@@ -228,12 +259,12 @@ private def arrPush (args : Array Value) : M Value := do
     | _ => throw "Array.push: 不是陣列"
   | _ => throw "Array.push: 參數型別錯誤"
 
-/-- 寫入標準輸出 / 標準錯誤（累積在堆積狀態中）。 -/
+/-- 寫入標準輸出 / 標準錯誤（累積在堆積狀態中，並記錄輸出順序）。 -/
 private def emitOutput (s : String) : M Unit :=
-  modify fun h => { h with output := h.output ++ s }
+  modify fun h => { h with output := h.output ++ s, events := h.events ++ [(true, s)] }
 
 private def emitErr (s : String) : M Unit :=
-  modify fun h => { h with errOutput := h.errOutput ++ s }
+  modify fun h => { h with errOutput := h.errOutput ++ s, events := h.events ++ [(false, s)] }
 
 /-- 把字元列表切成第一行（含換行）與其餘部分。 -/
 private def splitLine (cs : List Char) : String × List Char :=
@@ -331,7 +362,18 @@ private def renderIOError (v : Value) : M String := do
     if name == `IO.Error.userError then
       pure (showField (fs.getD 0 .irrelevant))
     else
-      pure s!"{name}({String.intercalate ", " (fs.toList.map showField)})"
+      let label :=
+        if name == `IO.Error.unexpectedEof then "unexpected end of file"
+        else if name == `IO.Error.noFileOrDirectory then "no such file or directory"
+        else if name == `IO.Error.permissionDenied then "permission denied"
+        else if name == `IO.Error.resourceExhausted then "resource exhausted"
+        else if name == `IO.Error.invalidArgument then "invalid argument"
+        else if name == `IO.Error.inappropriateType then "inappropriate type"
+        else if name == `IO.Error.noSuchThing then "no such thing"
+        else name.toString
+      let fields := fs.toList.map showField
+      if fields.isEmpty then pure label
+      else pure s!"{label}({String.intercalate ", " fields})"
   | _ => pure "未知的 IO 錯誤"
 
 /-- 其餘外部函式的實作表。參數順序與 IR 宣告一致，包含 irrelevant 與世界狀態參數。 -/

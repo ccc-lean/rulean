@@ -23,7 +23,9 @@
   - `ByteArray`：`mk`、`size`、`get!`、`set!`、`push`
   - `Float`：`add`、`sub`、`mul`、`div`、`neg`、`sqrt`、`floor`、`ceil`、`exp`、`log`、`sin`、`cos`、比較、`ofNat`、`ofScientific`（浮點數字面值）、`toString`、`toUInt64`
   - `Float32`：與 `Float` 對稱的算術、比較、`ofNat`、`ofScientific`、`toString`、`toUInt64`
-  - `IO`：`getStdin`、`getStdout`、`getStderr`，以及 `IO.FS.Stream.putStrLn`、`IO.Error.toString`
+  - `IO`：`getStdin`、`getStdout`、`getStderr`、`getEnv`、`FS.readFile`/`writeFile`、`Process.exit`，
+    以及 `IO.FS.Stream.putStrLn`、`IO.Error.toString`
+  - 檔案 IO 目前是**虛擬檔案系統**（存在堆積狀態中），適合測試與沙箱，尚未直接存取真實檔案
 - **外部函式 registry**：`Rulean/Extern.lean` 的 `registry` 集中登錄新增函式，並提供
   `externImplWith` 供之後擴充
 - **序列化**：把入口函式與它用到的 IR 打包成 `.ir` 文字檔
@@ -55,7 +57,7 @@ lake build Rulean
 lake env lean Rulean/Test.lean
 ```
 
-應該看到 `61/61 通過`。測試涵蓋：
+應該看到 `66/66 通過`。測試涵蓋：
 
 - 第一版的 `sumList`、`sumListAcc`（`case`、`proj`、`fap`）
 - join point（`headOr`）
@@ -70,6 +72,7 @@ lake env lean Rulean/Test.lean
 - v0.2 的執行限制（步數／堆積上限）、執行軌跡與 `DeclInfo` 往返
 - v0.3 的差分測試：乘積型別、`Option`、`Except`、巢狀純量結構與 `box`/`unbox`
 - v0.4 的 `Int`、`Float32`、`ByteArray`、`Array.set!`/`get`/`append`/`extract`
+- v0.5 的輸出保序、環境變數、虛擬檔案讀寫、檔案錯誤與離開碼
 
 另外，`Rulean/Run.lean` 會在編譯期執行 `mainIO`，並把它的輸出印到建置紀錄中：
 
@@ -115,12 +118,15 @@ lake exe rulean --version
 lake exe rulean --trace hello.ir
 lake exe rulean --max-steps 1000000 --max-heap 100000 hello.ir
 lake exe rulean --entry helloIO hello.ir
+lake exe rulean --env PATH hello.ir
 ```
 
 - `--trace`：把最近 100 筆 IR 指令軌跡印到標準錯誤，錯誤發生時也會附在訊息後。
 - `--max-steps N`：指令數上限，超過時以「資源耗盡」失敗；`0` 表示不限制。
 - `--max-heap N`：堆積物件數上限；`0` 表示不限制。
 - `--entry NAME`：覆蓋 `.ir` 檔內記錄的入口函式。
+- `--env KEY`：把目前行程的 `KEY` 環境變數提供給程式（可重複）。
+- `IO.Process.exit n` 會以離開碼 `n` 結束執行。
 
 `.ir` 格式目前為版本 `2`，會保留 `DeclInfo` 的 `maxJp`／`maxVar`，並以結尾標記
 偵測截斷；版本 `1` 的舊檔仍可讀取。
@@ -165,7 +171,7 @@ rulean/
 │   ├── Interp.lean        # IR 解譯器：callFn、execBody、runIO 等
 │   ├── Serialize.lean     # .ir 格式的編碼/解碼、傳遞閉包收集（reachable）
 │   ├── Samples.lean       # 範例 Lean 函式
-│   ├── Test.lean          # 測試（61 個案例）
+│   ├── Test.lean          # 測試（66 個案例）
 │   ├── Run.lean           # 編譯期執行 mainIO 並印出輸出
 │   ├── Fuzz.lean          # 以損壞/截斷輸入測試序列化解碼器
 │   └── Dump.lean          # IR 傾印工具：列印指定名稱的 IR（需自行修改名稱清單）
@@ -212,8 +218,10 @@ rulean/
   檔案系統、`Float32`、`Float` 的其餘函式）會在執行時報「尚未實作」。
 - **IO 錯誤的顯示是近似的**：`userError` 與 Lean 的顯示完全相同，其餘錯誤種類目前只顯示「建構子名稱(欄位)」，
   沒有照 Lean 的格式逐一處理。目前也還沒有任何 Lean 端的檔案 IO 會產生這些錯誤。
-- **輸出在程式結束後才印出**：沒有即時輸出，stdout 與 stderr 的先後順序也不保留。
+- **輸出在程式結束後才印出**：目前會保留 stdout／stderr 的交錯順序，但實際寫出仍等程式結束。
 - **stdin 一次讀完**：見上方「標準輸入與標準輸出」。
+- **檔案 IO 是虛擬的**：`IO.FS.readFile`/`writeFile` 只操作解譯器堆積中的檔案表，
+  不會讀寫真實檔案。
 - **效能**：這是解譯器，沒有任何最佳化，只適合學習與小程式。
 
 ## 疑難排解

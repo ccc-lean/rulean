@@ -139,3 +139,28 @@ def arrAppendOne (a b : Array Nat) : Array Nat := a ++ b
 def arrExtractOne (a : Array Nat) : Array Nat := a.extract 1 3
 
 def baSize (b : ByteArray) : Nat := b.size
+
+def interleaveIO : IO Unit := do
+  IO.print "a"
+  IO.eprint "b"
+  IO.print "c"
+
+def envIO (key : String) : IO Unit := do
+  match ← IO.getEnv key with
+  | some v => IO.print v
+  | none => IO.print "none"
+
+def readFileIO (path : String) : IO Unit := do
+  let s ← IO.FS.readFile path
+  IO.print s
+
+def writeReadIO : IO Unit := do
+  IO.FS.writeFile "y.txt" "hello"
+  let s ← IO.FS.readFile "y.txt"
+  IO.print s
+
+def missingFileIO : IO Unit := do
+  let _ ← IO.FS.readFile "missing.txt"
+  pure ()
+
+def exitIO : IO Unit := IO.Process.exit 3

@@ -35,6 +35,23 @@ grep -q "資源耗盡" "$tmpdir/limit.err"
 lake exe rulean --trace "$tmpdir/main.ir" >/dev/null 2>"$tmpdir/trace.err"
 grep -q "執行完成" "$tmpdir/trace.err"
 
+lake exe rulean-build Rulean.Samples writeReadIO -o "$tmpdir/write.ir"
+write_out="$(lake exe rulean "$tmpdir/write.ir")"
+if [[ "$write_out" != "hello" ]]; then
+  echo "虛擬檔案讀寫輸出不符: $write_out" >&2
+  exit 1
+fi
+
+lake exe rulean-build Rulean.Samples exitIO -o "$tmpdir/exit.ir"
+set +e
+lake exe rulean "$tmpdir/exit.ir"
+exit_code=$?
+set -e
+if [[ "$exit_code" != "3" ]]; then
+  echo "IO.Process.exit 離開碼不符: $exit_code" >&2
+  exit 1
+fi
+
 echo "==> fuzz"
 lake env lean Rulean/Fuzz.lean
 

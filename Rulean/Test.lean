@@ -270,6 +270,45 @@ def tArrayOps (env : Environment) : M String := do
     {arrAppendOne (arrSetOne (buildArr 3 #[])) #[1, 0]} {arrExtractOne (arrAppendOne (arrSetOne (buildArr 3 #[])) #[1, 0])}"
   pure (if s!"{← natOf v} {xs} {ys}" == expected then "match" else "mismatch")
 
+/-- v0.5：stdout/stderr 的交錯順序被保留。 -/
+def tInterleave (env : Environment) : M String := do
+  let _ ← runIO (IR.findEnvDecl env) `interleaveIO
+  let h ← get
+  let ev := h.events.map fun (b, s) => (if b then "out" else "err") ++ ":" ++ s
+  pure (String.intercalate " " ev)
+
+/-- v0.5：環境變數讀取。 -/
+def tEnv (env : Environment) : M String := do
+  modify fun h => { h with env := [("K", "V")] }
+  let a ← runIO (IR.findEnvDecl env) `envIO #[.str "K"]
+  modify fun h => { h with output := "", errOutput := "", events := [] }
+  let b ← runIO (IR.findEnvDecl env) `envIO #[.str "missing"]
+  pure s!"{a} {b}"
+
+/-- v0.5：虛擬檔案系統的讀寫。 -/
+def tFiles (env : Environment) : M String := do
+  modify fun h => { h with files := h.files.insert "x.txt" "old" }
+  let a ← runIO (IR.findEnvDecl env) `readFileIO #[.str "x.txt"]
+  modify fun h => { h with output := "", errOutput := "", events := [] }
+  let b ← runIO (IR.findEnvDecl env) `writeReadIO
+  pure s!"{a} {b}"
+
+/-- v0.5：檔案不存在的錯誤訊息。 -/
+def tMissingFile (env : Environment) : M String := do
+  try
+    let _ ← runIO (IR.findEnvDecl env) `missingFileIO
+    pure "no-error"
+  catch e =>
+    pure (if e.contains "no such file" then "missing" else e)
+
+/-- v0.5：IO.Process.exit 的離開碼。 -/
+def tExitCode (env : Environment) : M String := do
+  try
+    let _ ← runIO (IR.findEnvDecl env) `exitIO
+    pure "no-exit"
+  catch e =>
+    pure (if e.startsWith "[離開] 3" then "exit3" else e)
+
 /-- v0.2：步數上限會產生資源耗盡錯誤。 -/
 def tStepLimit (env : Environment) : M String := do
   modify fun h => { h with maxSteps := 5 }
@@ -570,7 +609,12 @@ def tFailIO (env : Environment) : M String := do
     ("Int 比較/字串/轉換（v0.4）",   tIntMisc env,        "match"),
     ("Float32（v0.4）",             tFloat32 env,        "match"),
     ("ByteArray（v0.4）",           tByteArray env,      "match"),
-    ("Array 操作（v0.4）",          tArrayOps env,       "match")
+    ("Array 操作（v0.4）",          tArrayOps env,       "match"),
+    ("輸出保序（v0.5）",            tInterleave env,     "out:a err:b out:c"),
+    ("環境變數（v0.5）",            tEnv env,            "V none"),
+    ("虛擬檔案讀寫（v0.5）",        tFiles env,          "old hello"),
+    ("檔案不存在錯誤（v0.5）",      tMissingFile env,    "missing"),
+    ("離開碼（v0.5）",              tExitCode env,       "exit3")
   ]
   let mut passed := 0
   for (label, t, expected) in cases do

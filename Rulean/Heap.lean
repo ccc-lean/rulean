@@ -39,6 +39,12 @@ structure Heap where
   errOutput : String := ""
   /-- 標準輸入的剩餘字元。 -/
   input : List Char := []
+  /-- 虛擬檔案系統：路徑 → 內容。 -/
+  files : RBMap String String compare := RBMap.empty
+  /-- 程式可讀取的環境變數。 -/
+  env : List (String × String) := []
+  /-- 輸出事件，`true` 表示 stdout、`false` 表示 stderr，用來保留先後順序。 -/
+  events : List (Bool × String) := []
   /-- 已執行的 IR 指令數。 -/
   steps : Nat := 0
   /-- 指令數上限；0 表示不限制。 -/

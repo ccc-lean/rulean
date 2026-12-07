@@ -21,6 +21,7 @@ structure CliOptions where
   trace : Bool := false
   maxSteps : Nat := 0
   maxObjs : Nat := 0
+  envKeys : List String := []
 
 def usage : String :=
   "用法: rulean [選項] <程式.ir>\n\n" ++
@@ -30,7 +31,8 @@ def usage : String :=
   "  --trace               輸出執行軌跡到標準錯誤\n" ++
   "  --max-steps <N>       指令數上限（0 表示不限制）\n" ++
   "  --max-heap <N>        堆積物件數上限（0 表示不限制）\n" ++
-  "  --entry <名稱>        覆蓋 .ir 檔內的入口函式\n"
+  "  --entry <名稱>        覆蓋 .ir 檔內的入口函式\n" ++
+  "  --env <KEY>           提供程式可讀取的環境變數（可重複）\n"
 
 partial def parseArgs (args : List String) : Except String CliOptions :=
   let rec go (args : List String) (o : CliOptions) : Except String CliOptions :=
@@ -46,6 +48,7 @@ partial def parseArgs (args : List String) : Except String CliOptions :=
       | some v => go rest { o with maxObjs := v }
       | none => throw s!"--max-heap 需要非負整數，得到 {n}"
     | "--entry" :: name :: rest => go rest { o with entry := some name.toName }
+    | "--env" :: key :: rest => go rest { o with envKeys := key :: o.envKeys }
     | arg :: rest =>
       if arg.startsWith "-" then
         throw s!"未知選項: {arg}"
@@ -82,21 +85,36 @@ def main (args : List String) : IO UInt32 := do
       decls.foldl (fun m d => m.insert d.name d) {}
     let prog : Prog := fun n => table[n]?
     let input ← readAllStdin
+    let mut envList : List (String × String) := []
+    for key in opts.envKeys do
+      match ← IO.getEnv key with
+      | some value => envList := (key, value) :: envList
+      | none => pure ()
     let h0 : Heap := {
       input := input.toList
       trace := opts.trace
       maxSteps := opts.maxSteps
       maxObjs := opts.maxObjs
+      env := envList
     }
     match runM (runIO prog entry) h0 with
     | .ok (out, h) =>
-      IO.print out
-      IO.eprint h.errOutput
+      if h.events.isEmpty then
+        IO.print out
+        IO.eprint h.errOutput
+      else
+        for (isOut, s) in h.events do
+          if isOut then IO.print s else IO.eprint s
       if opts.trace then
         IO.eprintln s!"[執行完成] 共 {h.steps} 步，目前堆積 {h.objs.size} 個物件"
         for line in h.traceLog do
           IO.eprintln line
       return 0
     | .error e =>
+      let firstLine := (e.splitOn "\n").headD e
+      if firstLine.startsWith "[離開] " then
+        match (firstLine.drop 5).toString.toNat? with
+        | some code => return UInt32.ofNat code
+        | none => pure ()
       IO.eprintln s!"執行失敗: {e}"
       return 1

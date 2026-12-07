@@ -3,7 +3,7 @@
 本文件規劃 Rulean 從目前版本到 `v1.0` 的演進方向。版本號採用語意化版本：
 `v0.x` 期間不保證 API 與 `.ir` 格式穩定；`v1.0` 之後才承諾向後相容。
 
-## 現況（v0.1.x）
+## 現況（v0.5.x）
 
 目前專案已具備：
 
@@ -11,18 +11,20 @@
 - 純量欄位：`sset`/`sproj`、`uset`/`uproj`
 - 閉包：`pap`、`ap`，含部分套用與過量套用
 - 引用計數：`inc`/`dec`、`isShared`，與 Lean runtime 的快路徑／複製語意一致
-- 有限的外部函式：`Nat`、無號整數、部分的 `String`/`Array`、`Float`、基本 IO
-- `.ir` 序列化與獨立執行器 `rulean`、打包工具 `rulean-build`
-- 測試：`44/44` 通過，Lean toolchain 為 `v4.36.0`
+- 外部函式：`Nat`、`Int`、無號整數、`Float`/`Float32`、`ByteArray`、常用 `String`/`Array`、基本 IO
+- IO：環境變數、虛擬檔案讀寫、`IO.Error` 顯示、`IO.Process.exit`、stdout/stderr 保序
+- `.ir` 格式 `2`、獨立執行器 `rulean`、打包工具 `rulean-build`
+- CLI：`--trace`、`--max-steps`、`--max-heap`、`--entry`、`--env`
+- 測試：`66/66` 通過，Lean toolchain 為 `v4.36.0`
 
 主要缺口：
 
-- `struct`/`union` 型別目前只支援序列化，尚未完整實作執行語意
-- 外部函式覆蓋率有限，`HashMap`、`Thunk`、`Task`、檔案系統、`Float32` 等尚未支援
-- IO 是批次處理：stdin 一次讀完，stdout/stderr 在程式結束後才輸出且不保序
-- 沒有資源上限，惡意或錯誤的 `.ir` 可能無限執行或耗盡記憶體
-- 沒有 CI、沒有跨 Lean 版本的相容性測試
-- 錯誤訊息只有函式／變數層級，缺少執行軌跡與 IR 位置資訊
+- `struct`/`union` 型別仍只支援部分執行語意
+- 外部函式覆蓋率有限，`HashMap`、`Thunk`、`Task`、`IO.FS.Handle` 尚未支援
+- IO 仍是批次處理：stdin 一次讀完，輸出在程式結束後才實際寫出（但事件順序已保留）
+- 檔案 IO 是虛擬檔案系統，尚未直接存取真實檔案
+- 尚未提供 `IO.getArgs`
+- 錯誤訊息缺少 IR 位置與完整作業系統錯誤碼
 
 ---
 
@@ -177,6 +179,16 @@
 - IO 錯誤
   - 完整對應 `IO.Error` 各建構子的顯示格式
   - 保留錯誤發生位置與作業系統錯誤碼
+
+**目前進度（v0.5.0）**：
+
+- [x] stdout/stderr 交錯順序保留（輸出仍在程式結束後寫出）
+- [x] `IO.FS.readFile`/`writeFile`（虛擬檔案系統）
+- [x] `IO.getEnv`、`IO.Process.exit` 與離開碼
+- [x] 常見 `IO.Error` 建構子的顯示格式
+- [ ] 串流 stdin、即時輸出
+- [ ] `IO.FS.Handle` 與真實檔案存取
+- [ ] `IO.getArgs`
 
 **驗收標準**：
 
