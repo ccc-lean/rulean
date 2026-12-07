@@ -156,9 +156,49 @@ def tMulTwo (env : Environment) : M String := do
   let r ← callFn (IR.findEnvDecl env) `mulTwo #[.nat 21]
   showVal r
 
+/-- v0.2：步數上限會產生資源耗盡錯誤。 -/
+def tStepLimit (env : Environment) : M String := do
+  modify fun h => { h with maxSteps := 5 }
+  try
+    let _ ← callFn (IR.findEnvDecl env) `sumTo #[.nat 100]
+    pure "no-limit"
+  catch e =>
+    pure (if e.startsWith "[資源耗盡]" then "limited" else e)
+
+/-- v0.2：堆積物件數上限會產生資源耗盡錯誤。 -/
+def tHeapLimit : M String := do
+  modify fun h => { h with maxObjs := 1 }
+  try
+    let _ ← allocObj (.ctor 0 `A #[])
+    let _ ← allocObj (.ctor 0 `B #[])
+    pure "no-limit"
+  catch e =>
+    pure (if e.startsWith "[資源耗盡]" then "limited" else e)
+
+/-- v0.2：--trace 對應的軌跡記錄。 -/
+def tTrace (env : Environment) : M String := do
+  modify fun h => { h with trace := true }
+  let _ ← callFn (IR.findEnvDecl env) `sumTo #[.nat 3]
+  let h ← get
+  pure s!"traced={!h.traceLog.isEmpty} steps={if h.steps > 0 then "true" else "false"}"
+
+/-- v0.2：DeclInfo 的 maxJp/maxVar 可通過序列化往返。 -/
+def tDeclInfo : M String := do
+  let d : IR.Decl := .fdecl `dummy #[] .object (.ret .erased) { maxJp := 7, maxVar := 9 }
+  match encodeProgram `dummy #[d] with
+  | .error e => pure e
+  | .ok text =>
+    match decodeProgram text with
+    | .error e => pure e
+    | .ok (_, ds) =>
+      let some d := ds[0]? | pure "missing"
+      match d with
+      | IR.Decl.fdecl _ _ _ _ i => pure s!"{i.maxJp} {i.maxVar}"
+      | _ => pure "missing"
+
 /-- 執行一個案例，比對結果與預期字串。 -/
 def runCase (label : String) (t : M String) (expected : String) : IO Bool := do
-  match t.run' {} with
+  match runM' t {} with
   | .ok got =>
     if got == expected then
       IO.println s!"PASS  {label} => {got}"
@@ -381,7 +421,11 @@ def tFailIO (env : Environment) : M String := do
     ("fofNat（Nat → Float）",      tFofNat env,         toString (Float.ofNat 7)),
     ("RT fmath（Float 往返）",     tRTFloat env,        toString ((3.0 + 4.0) * 2.0 - Float.sqrt 3.0)),
     ("showF（IO 輸出 Float）",     tShowF env,          toString ((3.0 + 4.0) * 2.0 - Float.sqrt 3.0) ++ "\\n"),
-    ("failIO（IO.Error 內容）",    tFailIO env,         "failIO 以錯誤結束: boom")
+    ("failIO（IO.Error 內容）",    tFailIO env,         "failIO 以錯誤結束: boom"),
+    ("步數上限（v0.2）",           tStepLimit env,      "limited"),
+    ("堆積上限（v0.2）",           tHeapLimit,          "limited"),
+    ("執行軌跡（v0.2）",           tTrace env,          "traced=true steps=true"),
+    ("DeclInfo 往返（v0.2）",      tDeclInfo,           "7 9")
   ]
   let mut passed := 0
   for (label, t, expected) in cases do

@@ -443,11 +443,22 @@ partial def decParam (e : SExp) : Except String IR.Param := do
 
 end
 
+private def encDeclInfo (i : IR.DeclInfo) : SExp :=
+  .list #[.atom "info", natA i.maxJp, natA i.maxVar]
+
 private def encDecl : IR.Decl → Except String SExp
-  | .fdecl f xs t b _ => do
-    return .list #[.atom "fdecl", encName f, .list (← xs.mapM encParam), ← encType t, ← encBody b]
+  | .fdecl f xs t b info => do
+    return .list #[.atom "fdecl", encName f, .list (← xs.mapM encParam), ← encType t, ← encBody b, encDeclInfo info]
   | .extern f xs t _ => do
     return .list #[.atom "extern", encName f, .list (← xs.mapM encParam), ← encType t]
+
+private def decDeclInfo (e : SExp) : Except String IR.DeclInfo := do
+  let xs ← asList e
+  let tag ← asAtom (← nth xs 0)
+  if tag != "info" then throw "預期 info"
+  let maxJp ← asNat (← nth xs 1)
+  let maxVar ← asNat (← nth xs 2)
+  return { maxJp, maxVar }
 
 private def decDecl (e : SExp) : Except String IR.Decl := do
   let xs ← asList e
@@ -457,7 +468,10 @@ private def decDecl (e : SExp) : Except String IR.Decl := do
     let ps ← decParams (← nth xs 2)
     let t ← decType (← nth xs 3)
     let b ← decBody (← nth xs 4)
-    return .fdecl f ps t b { maxJp := 0, maxVar := 0 }
+    let info ← match xs[5]? with
+      | some info => decDeclInfo info
+      | none => pure { maxJp := 0, maxVar := 0 }
+    return .fdecl f ps t b info
   else if tag == "extern" then
     let f ← asName (← nth xs 1)
     let ps ← decParams (← nth xs 2)
@@ -471,7 +485,7 @@ private def decDecl (e : SExp) : Except String IR.Decl := do
 /-- 把入口函式與它需要的宣告編碼成 `.ir` 檔的文字。 -/
 def encodeProgram (entry : Name) (decls : Array IR.Decl) : Except String String := do
   let es ← decls.mapM encDecl
-  let top := SExp.list (#[SExp.atom "rulean-ir", SExp.atom "1", encName entry] ++ es)
+  let top := SExp.list (#[SExp.atom "rulean-ir", SExp.atom "2", encName entry] ++ es ++ #[SExp.atom "end"])
   return top.render ++ "\n"
 
 /-- 解碼 `.ir` 檔，回傳入口函式名稱與所有宣告。 -/
@@ -481,10 +495,17 @@ def decodeProgram (text : String) : Except String (Name × Array IR.Decl) := do
   let hd ← asAtom (← nth xs 0)
   if hd != "rulean-ir" then throw "不是 rulean-ir 檔案"
   let ver ← asAtom (← nth xs 1)
-  if ver != "1" then throw s!"不支援的格式版本 {ver}"
+  if ver != "1" && ver != "2" then throw s!"不支援的格式版本 {ver}"
   let entry ← asName (← nth xs 2)
-  let decls ← (xs.extract 3 xs.size).mapM decDecl
-  return (entry, decls)
+  if ver == "2" then
+    if xs.size < 4 then throw "格式錯誤：缺少結尾標記"
+    let last ← asAtom (← nth xs (xs.size - 1))
+    if last != "end" then throw "格式錯誤：缺少結尾標記"
+    let decls ← (xs.extract 3 (xs.size - 1)).mapM decDecl
+    return (entry, decls)
+  else
+    let decls ← (xs.extract 3 xs.size).mapM decDecl
+    return (entry, decls)
 
 /-! ## 收集傳遞閉包 -/
 

@@ -52,9 +52,9 @@
 - [x] 移除已刪除的 `IR.FnBody.mdata`
 - [x] 支援 `IRType.void`/`tagged`/`struct`/`union` 的序列化
 - [x] 修正 `IO.getStdin`/`getStdout`/`getStderr` 在 4.36 的回傳慣例
-- [ ] 把上述相容性知識寫進 `doc/lean-upgrade.md`
-- [ ] 建立 `scripts/check.sh`：`lake build` + `lake env lean Rulean/Test.lean`
-- [ ] 在 README 標註目前支援的 Lean 版本
+- [x] 把上述相容性知識寫進 `doc/lean-upgrade.md`
+- [x] 建立 `scripts/check.sh`：`lake build` + `lake env lean Rulean/Test.lean`
+- [x] 在 README 標註目前支援的 Lean 版本
 
 **驗收標準**：
 

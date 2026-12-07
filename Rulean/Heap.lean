@@ -26,7 +26,7 @@ structure Obj where
   /-- 純量欄位，鍵為位元組位址（sset 為 8*n+offset，uset 為 8*i）。 -/
   sc : RBMap Nat Value compare := RBMap.empty
 
-/-- 堆積：位址 → 物件，外加下一個可用位址。 -/
+/-- 堆積：位址 → 物件，外加下一個可用位址與執行期設定。 -/
 structure Heap where
   objs : RBMap Nat Obj compare := RBMap.empty
   next : Nat := 1
@@ -36,11 +36,55 @@ structure Heap where
   errOutput : String := ""
   /-- 標準輸入的剩餘字元。 -/
   input : List Char := []
+  /-- 已執行的 IR 指令數。 -/
+  steps : Nat := 0
+  /-- 指令數上限；0 表示不限制。 -/
+  maxSteps : Nat := 0
+  /-- 堆積物件數上限；0 表示不限制。 -/
+  maxObjs : Nat := 0
+  /-- 是否記錄執行軌跡。 -/
+  trace : Bool := false
+  /-- 最近的執行軌跡。 -/
+  traceLog : List String := []
+  /-- 目前執行的函式，用於錯誤訊息。 -/
+  currentFn : Name := .anonymous
 
-/-- 解譯器的計算單元：狀態為堆積，錯誤為字串。 -/
-abbrev M := StateT Heap (Except String)
+/-- 解譯器的計算單元：狀態為堆積，錯誤為字串。
+    使用 `ExceptT` 包在 `StateT` 外層，讓發生錯誤時仍能取得最後的堆積狀態。 -/
+abbrev M := ExceptT String (StateT Heap Id)
 
-instance {α : Type} : Inhabited (M α) := ⟨fun _ => Except.error "inhabited"⟩
+instance {α : Type} : Inhabited (M α) := ⟨fun _ => (Except.error "inhabited", {})⟩
+
+/-- 執行 `M` 計算，回傳結果與最終堆積；錯誤時仍保留堆積。 -/
+def runM (t : M α) (h : Heap := {}) : Except String (α × Heap) :=
+  let (res, h') := (t.run h).run
+  match res with
+  | .ok a => .ok (a, h')
+  | .error e =>
+    let suffix :=
+      if h'.trace && !h'.traceLog.isEmpty then
+        "\n[執行軌跡]\n" ++ String.intercalate "\n" h'.traceLog
+      else ""
+    .error (e ++ suffix)
+
+/-- 執行 `M` 計算，只回傳結果。 -/
+def runM' (t : M α) (h : Heap := {}) : Except String α :=
+  match runM t h with
+  | .ok (a, _) => .ok a
+  | .error e => .error e
+
+/-- 保留最近 100 筆軌跡。 -/
+def trimTrace (l : List String) : List String :=
+  if l.length > 100 then l.drop (l.length - 100) else l
+
+/-- 執行一步：更新步數、檢查上限、記錄軌跡。 -/
+def tick (fn : Name) (cmd : String) : M Unit := do
+  let h ← get
+  let s := h.steps + 1
+  if h.maxSteps != 0 && s > h.maxSteps then
+    throw s!"[資源耗盡] 執行步數超過上限 {h.maxSteps}（於 {fn}，第 {s} 步）"
+  let traceLog := if h.trace then trimTrace (h.traceLog ++ [s!"#{s} {fn} {cmd}"]) else h.traceLog
+  set { h with steps := s, currentFn := fn, traceLog }
 
 def Kind.children : Kind → Array Value
   | .ctor _ _ fs => fs
@@ -60,6 +104,8 @@ def delObj (a : Nat) : M Unit :=
 
 def allocObj (k : Kind) : M Value := do
   let h ← get
+  if h.maxObjs != 0 && h.objs.size >= h.maxObjs then
+    throw s!"[資源耗盡] 堆積物件數超過上限 {h.maxObjs}（於 {h.currentFn}，第 {h.steps} 步）"
   set { h with next := h.next + 1, objs := h.objs.insert h.next { rc := 1, kind := k } }
   pure (.ptr h.next)
 

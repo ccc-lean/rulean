@@ -21,4 +21,21 @@ if [[ "$actual" != "$expected" ]]; then
   exit 1
 fi
 
+echo "==> CLI"
+version="$(lake exe rulean --version)"
+if [[ "$version" != "rulean 0.2.0" ]]; then
+  echo "--version 輸出不符: $version" >&2
+  exit 1
+fi
+if lake exe rulean --max-steps 1 "$tmpdir/main.ir" >/dev/null 2>"$tmpdir/limit.err"; then
+  echo "--max-steps 未觸發資源上限" >&2
+  exit 1
+fi
+grep -q "資源耗盡" "$tmpdir/limit.err"
+lake exe rulean --trace "$tmpdir/main.ir" >/dev/null 2>"$tmpdir/trace.err"
+grep -q "執行完成" "$tmpdir/trace.err"
+
+echo "==> fuzz"
+lake env lean Rulean/Fuzz.lean
+
 echo "全部檢查通過"

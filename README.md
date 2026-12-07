@@ -50,7 +50,7 @@ lake build Rulean
 lake env lean Rulean/Test.lean
 ```
 
-應該看到 `44/44 通過`。測試涵蓋：
+應該看到 `48/48 通過`。測試涵蓋：
 
 - 第一版的 `sumList`、`sumListAcc`（`case`、`proj`、`fap`）
 - join point（`headOr`）
@@ -62,6 +62,7 @@ lake env lean Rulean/Test.lean
 - UInt 運算（`wrap8` 的模運算、`mixU64` 的位元運算與溢位截斷）
 - IO（`helloIO`、`countIO`、`mainIO`、`echoIO` 讀取 stdin、`errIO` 寫入 stderr、`failIO` 的錯誤訊息）
 - 序列化往返（編碼 → 解碼 → 執行），以及拒絕損壞的 `.ir` 檔
+- v0.2 的執行限制（步數／堆積上限）、執行軌跡與 `DeclInfo` 往返
 
 另外，`Rulean/Run.lean` 會在編譯期執行 `mainIO`，並把它的輸出印到建置紀錄中：
 
@@ -98,6 +99,24 @@ sum = 6
 ```
 
 執行器只需要 `.ir` 檔，不會再去讀取 Lean 的 olean 環境。
+
+### 執行器選項
+
+```bash
+lake exe rulean --help
+lake exe rulean --version
+lake exe rulean --trace hello.ir
+lake exe rulean --max-steps 1000000 --max-heap 100000 hello.ir
+lake exe rulean --entry helloIO hello.ir
+```
+
+- `--trace`：把最近 100 筆 IR 指令軌跡印到標準錯誤，錯誤發生時也會附在訊息後。
+- `--max-steps N`：指令數上限，超過時以「資源耗盡」失敗；`0` 表示不限制。
+- `--max-heap N`：堆積物件數上限；`0` 表示不限制。
+- `--entry NAME`：覆蓋 `.ir` 檔內記錄的入口函式。
+
+`.ir` 格式目前為版本 `2`，會保留 `DeclInfo` 的 `maxJp`／`maxVar`，並以結尾標記
+偵測截斷；版本 `1` 的舊檔仍可讀取。
 
 ### 標準輸入與標準輸出
 
@@ -139,9 +158,12 @@ rulean/
 │   ├── Interp.lean        # IR 解譯器：callFn、execBody、runIO 等
 │   ├── Serialize.lean     # .ir 格式的編碼/解碼、傳遞閉包收集（reachable）
 │   ├── Samples.lean       # 範例 Lean 函式
-│   ├── Test.lean          # 測試（44 個案例）
+│   ├── Test.lean          # 測試（48 個案例）
 │   ├── Run.lean           # 編譯期執行 mainIO 並印出輸出
+│   ├── Fuzz.lean          # 以損壞/截斷輸入測試序列化解碼器
 │   └── Dump.lean          # IR 傾印工具：列印指定名稱的 IR（需自行修改名稱清單）
+├── scripts/check.sh       # 建置、測試、端到端與 CLI 檢查
+├── .github/workflows/     # CI
 ├── Main.lean              # 執行器 rulean 的入口
 └── RuleanBuild.lean       # 建置工具 rulean-build 的入口
 ```

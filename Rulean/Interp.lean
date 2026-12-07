@@ -197,8 +197,26 @@ partial def evalExpr (prog : Prog) (fr : Frame) : IR.Expr → M Value
     let v ← lookupVar fr x
     getScalarOf v (8 * i)
 
-partial def execBody (prog : Prog) (c : Name) (fr : Frame) (jps : JPs) :
-    IR.FnBody → M Value
+/-- 指令的簡短描述，用於執行軌跡。 -/
+partial def cmdName : IR.FnBody → String
+  | .vdecl x _ _ _ => s!"let x_{x.idx}"
+  | .jdecl j _ _ _ => s!"jdecl j_{j.idx}"
+  | .jmp j _ => s!"jmp j_{j.idx}"
+  | .inc x _ _ _ _ => s!"inc x_{x.idx}"
+  | .dec x _ _ _ _ => s!"dec x_{x.idx}"
+  | .del x _ => s!"del x_{x.idx}"
+  | .set x i _ _ => s!"set x_{x.idx}[{i}]"
+  | .setTag x _ _ => s!"setTag x_{x.idx}"
+  | .case _ x _ _ => s!"case x_{x.idx}"
+  | .ret _ => "ret"
+  | .unreachable => "unreachable"
+  | .sset x n off _ _ _ => s!"sset x_{x.idx}[{n},{off}]"
+  | .uset x i _ _ => s!"uset x_{x.idx}[{i}]"
+
+partial def execBody (prog : Prog) (c : Name) (fr : Frame) (jps : JPs)
+    (b : IR.FnBody) : M Value := do
+  tick c (cmdName b)
+  match b with
   | .vdecl x _ e b => do
     let v ← evalExpr prog fr e
     execBody prog c (fr.insert x.idx v) jps b
@@ -210,7 +228,7 @@ partial def execBody (prog : Prog) (c : Name) (fr : Frame) (jps : JPs) :
       let args ← evalArgs fr ys
       let fr' := (xs.zip args).foldl (fun m pv => m.insert pv.1.x.idx pv.2) fr
       execBody prog c fr' jps v
-    | none => throw s!"jmp 到未宣告的 join point block_{j.idx}"
+    | none => throw s!"{c}: jmp 到未宣告的 join point block_{j.idx}"
   | .inc x n _ _ b => do
     incVal (← lookupVar fr x) n
     execBody prog c fr jps b
