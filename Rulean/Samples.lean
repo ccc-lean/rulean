@@ -85,3 +85,29 @@ def fofNat (n : Nat) : Float := n.toFloat
 def failIO : IO Unit := throw (IO.userError "boom")
 
 def showF : IO Unit := IO.println (toString (fmath 3.0 4.0))
+
+def mkPair (n : Nat) : Nat × Nat := (n, n + 1)
+
+def pairSum (p : Nat × Nat) : Nat := p.1 + p.2
+
+def pairSwap (p : Nat × Nat) : Nat × Nat := (p.2, p.1)
+
+def maybeSome (n : Nat) : Option Nat := some n
+
+def maybeGet (o : Option Nat) : Nat := o.getD 0
+
+def eitherDefault (b : Bool) : Except String Nat := if b then .ok 7 else .error "bad"
+
+def eitherGet (e : Except String Nat) : Nat := match e with | .ok n => n | .error _ => 0
+
+structure Small where
+  x : UInt32
+  y : UInt8
+
+def mkSmall (n : Nat) : Small := { x := n.toUInt32, y := 7 }
+
+def smallSum (s : Small) : Nat := s.x.toNat + s.y.toNat
+
+def pairU32 (a b : UInt32) : UInt32 × UInt32 := (a, b)
+
+def pairU32Sum (p : UInt32 × UInt32) : UInt32 := p.1 + p.2

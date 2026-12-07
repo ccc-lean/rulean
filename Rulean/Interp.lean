@@ -153,8 +153,8 @@ partial def applyVal (prog : Prog) (f : Value) (more : Array Value) : M Value :=
 
 partial def evalExpr (prog : Prog) (fr : Frame) : IR.Expr → M Value
   | .ctor i ys => do
-    if ys.isEmpty then
-      -- 無欄位的建構子以純量表示（對應 Lean 的 box）
+    if !i.isRef then
+      -- 完全沒有欄位的建構子以純量表示（對應 Lean 的 box）
       pure (.nat i.cidx)
     else
       let fields ← evalArgs fr ys

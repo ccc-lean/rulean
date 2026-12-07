@@ -50,7 +50,7 @@ lake build Rulean
 lake env lean Rulean/Test.lean
 ```
 
-應該看到 `48/48 通過`。測試涵蓋：
+應該看到 `56/56 通過`。測試涵蓋：
 
 - 第一版的 `sumList`、`sumListAcc`（`case`、`proj`、`fap`）
 - join point（`headOr`）
@@ -63,6 +63,7 @@ lake env lean Rulean/Test.lean
 - IO（`helloIO`、`countIO`、`mainIO`、`echoIO` 讀取 stdin、`errIO` 寫入 stderr、`failIO` 的錯誤訊息）
 - 序列化往返（編碼 → 解碼 → 執行），以及拒絕損壞的 `.ir` 檔
 - v0.2 的執行限制（步數／堆積上限）、執行軌跡與 `DeclInfo` 往返
+- v0.3 的差分測試：乘積型別、`Option`、`Except`、巢狀純量結構與 `box`/`unbox`
 
 另外，`Rulean/Run.lean` 會在編譯期執行 `mainIO`，並把它的輸出印到建置紀錄中：
 
@@ -158,7 +159,7 @@ rulean/
 │   ├── Interp.lean        # IR 解譯器：callFn、execBody、runIO 等
 │   ├── Serialize.lean     # .ir 格式的編碼/解碼、傳遞閉包收集（reachable）
 │   ├── Samples.lean       # 範例 Lean 函式
-│   ├── Test.lean          # 測試（48 個案例）
+│   ├── Test.lean          # 測試（56 個案例）
 │   ├── Run.lean           # 編譯期執行 mainIO 並印出輸出
 │   ├── Fuzz.lean          # 以損壞/截斷輸入測試序列化解碼器
 │   └── Dump.lean          # IR 傾印工具：列印指定名稱的 IR（需自行修改名稱清單）
@@ -178,6 +179,10 @@ rulean/
 
 **引用計數**：解譯器照著 IR 中的 `inc`/`dec` 指令維護計數。計數降到 0 時釋放物件並遞迴釋放子值。
 `isShared` 依計數判斷，因此 IR 中的快路徑（`set`/`sset` 原地修改）與慢路徑（複製）都會被正確執行。
+
+**建構子表示**：完全沒有欄位的建構子以純量 tag 表示（對應 Lean 的 box）；
+只要 `CtorInfo` 含有物件或純量欄位，就會配置堆積物件，即使物件欄位數為 0，
+這樣後續的 `sset`/`sproj` 才能正確作用在純量欄位上。
 
 **純量欄位**：物件的純量欄位以位元組位址為鍵存放在物件旁邊的表中。
 `sset x[n, off]` 的位址是 `8*n + off`，`uset x[i]` 的位址是 `8*i`，與 Lean 的物件佈局一致。

@@ -156,6 +156,59 @@ def tMulTwo (env : Environment) : M String := do
   let r ← callFn (IR.findEnvDecl env) `mulTwo #[.nat 21]
   showVal r
 
+/-- v0.3：乘積型別與借用參數的差分測試。 -/
+def tDiffPair (env : Environment) : M String := do
+  let p ← callFn (IR.findEnvDecl env) `mkPair #[.nat 5]
+  let r ← callFn (IR.findEnvDecl env) `pairSum #[p]
+  decVal p
+  let direct := pairSum (mkPair 5)
+  let rn ← natOf r
+  pure (if rn == direct then "match" else "mismatch")
+
+/-- v0.3：乘以結構的原地修改與複製。 -/
+def tDiffSwap (env : Environment) : M String := do
+  let p ← callFn (IR.findEnvDecl env) `mkPair #[.nat 5]
+  let q ← callFn (IR.findEnvDecl env) `pairSwap #[p]  -- p 被消耗
+  let r ← callFn (IR.findEnvDecl env) `pairSum #[q]
+  decVal q
+  let rn ← natOf r
+  pure (if rn == pairSum (mkPair 5) then "match" else "mismatch")
+
+/-- v0.3：Option 的建構與投影。 -/
+def tDiffOption (env : Environment) : M String := do
+  let o ← callFn (IR.findEnvDecl env) `maybeSome #[.nat 5]
+  let r ← callFn (IR.findEnvDecl env) `maybeGet #[o]
+  decVal o
+  let rn ← natOf r
+  pure (if rn == maybeGet (some 5) then "match" else "mismatch")
+
+/-- v0.3：Except 的建構與投影。 -/
+def tDiffEither (env : Environment) : M String := do
+  let ok ← callFn (IR.findEnvDecl env) `eitherDefault #[.nat 1]
+  let ng ← callFn (IR.findEnvDecl env) `eitherDefault #[.nat 0]
+  let a ← callFn (IR.findEnvDecl env) `eitherGet #[ok]
+  let b ← callFn (IR.findEnvDecl env) `eitherGet #[ng]
+  decVal ok
+  decVal ng
+  let expected := s!"{eitherGet (eitherDefault true)} {eitherGet (eitherDefault false)}"
+  pure (if s!"{← natOf a} {← natOf b}" == expected then "match" else "mismatch")
+
+/-- v0.3：巢狀純量欄位結構。 -/
+def tDiffSmall (env : Environment) : M String := do
+  let s ← callFn (IR.findEnvDecl env) `mkSmall #[.nat 5]
+  let r ← callFn (IR.findEnvDecl env) `smallSum #[s]
+  decVal s
+  let rn ← natOf r
+  pure (if rn == smallSum (mkSmall 5) then "match" else "mismatch")
+
+/-- v0.3：box/unbox 的 UInt32 乘積型別。 -/
+def tDiffU32Pair (env : Environment) : M String := do
+  let p ← callFn (IR.findEnvDecl env) `pairU32 #[.nat 3, .nat 4]
+  let r ← callFn (IR.findEnvDecl env) `pairU32Sum #[p]
+  decVal p
+  let rn ← natOf r
+  pure (if rn == (pairU32Sum (pairU32 3 4)).toNat then "match" else "mismatch")
+
 /-- v0.2：步數上限會產生資源耗盡錯誤。 -/
 def tStepLimit (env : Environment) : M String := do
   modify fun h => { h with maxSteps := 5 }
@@ -247,6 +300,24 @@ def decodedProg (env : Environment) (entry : Name) : M Prog := do
     | .error e => throw e
   let table : Std.HashMap Name IR.Decl := ds.foldl (fun m d => m.insert d.name d) {}
   pure (fun n => table[n]?)
+
+/-- v0.3：乘積型別的序列化往返。 -/
+def tRTPair (env : Environment) : M String := do
+  let p ← decodedProg env `pairSum
+  let x ← callFn (IR.findEnvDecl env) `mkPair #[.nat 5]
+  let r ← callFn p `pairSum #[x]
+  decVal x
+  let rn ← natOf r
+  pure (if rn == pairSum (mkPair 5) then "match" else "mismatch")
+
+/-- v0.3：Option 的序列化往返。 -/
+def tRTOption (env : Environment) : M String := do
+  let p ← decodedProg env `maybeGet
+  let o ← callFn (IR.findEnvDecl env) `maybeSome #[.nat 5]
+  let r ← callFn p `maybeGet #[o]
+  decVal o
+  let rn ← natOf r
+  pure (if rn == maybeGet (some 5) then "match" else "mismatch")
 
 def tRTMainIO (env : Environment) : M String := do
   let p ← decodedProg env `mainIO
@@ -425,7 +496,15 @@ def tFailIO (env : Environment) : M String := do
     ("步數上限（v0.2）",           tStepLimit env,      "limited"),
     ("堆積上限（v0.2）",           tHeapLimit,          "limited"),
     ("執行軌跡（v0.2）",           tTrace env,          "traced=true steps=true"),
-    ("DeclInfo 往返（v0.2）",      tDeclInfo,           "7 9")
+    ("DeclInfo 往返（v0.2）",      tDeclInfo,           "7 9"),
+    ("差分 pairSum（v0.3）",        tDiffPair env,       "match"),
+    ("差分 pairSwap（v0.3）",       tDiffSwap env,       "match"),
+    ("差分 Option（v0.3）",         tDiffOption env,     "match"),
+    ("差分 Except（v0.3）",         tDiffEither env,     "match"),
+    ("差分 Small（v0.3）",          tDiffSmall env,      "match"),
+    ("差分 UInt32 乘積（v0.3）",     tDiffU32Pair env,    "match"),
+    ("RT pairSum（v0.3）",          tRTPair env,         "match"),
+    ("RT Option（v0.3）",           tRTOption env,       "match")
   ]
   let mut passed := 0
   for (label, t, expected) in cases do
