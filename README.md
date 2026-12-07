@@ -4,6 +4,12 @@
 在解譯器中逐步執行，支援堆積、引用計數、純量欄位、IO，以及常用的外部函式。
 可以把程式打包成獨立的 `.ir` 檔，之後用執行器單獨執行，不需要 Lean 環境。
 
+自 `v1.0.0` 起承諾語意化版本穩定：`.ir` 格式（版本 `2`）與公開 API
+（`Rulean.Heap`/`Interp`/`Serialize`/`Extern` 的既有函式）向後相容，
+不相容的變更會提升主版本號。規格見
+[`doc/ir-format.md`](doc/ir-format.md) 與
+[`doc/architecture.md`](doc/architecture.md)。
+
 這是一個學習專案，目的是理解 Lean 編譯器的後端如何運作。
 
 ## 功能概覽
@@ -41,8 +47,17 @@
 - 不需要手動安裝 Lean：專案根目錄的 `lean-toolchain` 指定了 `v4.36.0`，
   第一次執行 `lake` 時 elan 會自動下載該版本。
 
-目前支援並測試的 Lean 版本為 `v4.36.0`。升級 Lean 的流程與已知 breaking change
-請見 [`doc/lean-upgrade.md`](doc/lean-upgrade.md)。
+### 相容性矩陣
+
+| Lean 版本 | 狀態 |
+| --- | --- |
+| `v4.36.0` | 完整支援（CI 與本機驗證） |
+| `v4.36.x`（patch） | 預期可用，未逐一驗證 |
+| 其他版本 | 需要依 [`doc/lean-upgrade.md`](doc/lean-upgrade.md) 調整後驗證 |
+
+升級 Lean 的流程與已知 breaking change 請見
+[`doc/lean-upgrade.md`](doc/lean-upgrade.md)。`.ir` 格式與 Lean 版本無關，
+用舊版 Lean 打包的檔案可以用新版 Rulean 執行（反之亦然）。
 
 ## 建置
 
@@ -197,9 +212,15 @@ rulean/
 │   ├── Fuzz.lean          # 以損壞/截斷輸入測試序列化解碼器
 │   └── Dump.lean          # IR 傾印工具：列印指定名稱的 IR（需自行修改名稱清單）
 ├── scripts/check.sh       # 建置、測試、端到端與 CLI 檢查
-├── scripts/bench.sh       # 效能基準：deepTail 1000000
+├── scripts/bench.sh       # 效能基準：deepTail 1000000、sumTo 100000
 ├── .github/workflows/     # CI
 ├── Main.lean              # 執行器 rulean 的入口
+└── doc/
+    ├── roadmap.md         # 開發路線圖
+    ├── architecture.md    # 整體架構、執行模型、公開 API
+    ├── ir-format.md       # `.ir` 格式規格（版本 2，已凍結）
+    ├── externs.md         # 已支援的外部函式清單
+    └── lean-upgrade.md    # 升級 Lean 的流程與已知 breaking change
 └── RuleanBuild.lean       # 建置工具 rulean-build 的入口
 ```
 

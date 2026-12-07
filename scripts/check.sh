@@ -23,7 +23,7 @@ fi
 
 echo "==> CLI"
 version="$(lake exe rulean --version)"
-if [[ "$version" != "rulean 0.7.0" ]]; then
+if [[ "$version" != "rulean 1.0.0" ]]; then
   echo "--version 輸出不符: $version" >&2
   exit 1
 fi

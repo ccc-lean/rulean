@@ -3,7 +3,7 @@
 本文件規劃 Rulean 從目前版本到 `v1.0` 的演進方向。版本號採用語意化版本：
 `v0.x` 期間不保證 API 與 `.ir` 格式穩定；`v1.0` 之後才承諾向後相容。
 
-## 現況（v0.6.x）
+## 現況（v1.0.0）
 
 目前專案已具備：
 
@@ -17,6 +17,8 @@
 - `.ir` 格式 `2`、獨立執行器 `rulean`、打包工具 `rulean-build`
 - CLI：`--trace`、`--max-steps`、`--max-heap`、`--entry`、`--env`、`--stats`、`--`
 - 效能：`execBody` 指令迴圈、尾呼叫最佳化、非尾呼叫續延堆疊、`HashMap` 堆積、free list、`--stats`
+- 文件：`doc/architecture.md`、`doc/ir-format.md`、`doc/externs.md`、`doc/lean-upgrade.md`
+- 穩定承諾：`.ir` 格式 `2` 與公開 API 自 `v1.0.0` 起向後相容
 - 測試：`72/72` 通過，Lean toolchain 為 `v4.36.0`
 
 主要缺口：
@@ -26,6 +28,9 @@
 - 檔案 IO 是虛擬檔案系統，尚未直接存取真實檔案
 - `IO.getArgs` 在 Lean `v4.36.0` 尚不存在（執行器已支援此外部函式）
 - 錯誤訊息缺少 IR 位置與完整作業系統錯誤碼
+
+這些缺口都是**功能**缺口，不影響格式與 API 的穩定承諾；
+擴充時遵循語意化版本規則（新功能提升次要版本，不相容變更提升主版本）。
 
 ---
 
@@ -242,21 +247,26 @@
 
 **目標**：承諾穩定的格式與 API，讓外部使用者可以依賴 Rulean。
 
-工作項目：
+**目前進度（v1.0.0）**：
 
-- `.ir` 格式 `1.0`：凍結語法，提供遷移工具
-- 公開 API：`Rulean.Interp`、`Rulean.Serialize`、外部函式 registry 的穩定介面
-- 相容性矩陣
-  - 明確支援的 Lean 版本範圍（例如 `v4.36.x` 到下一個 breaking change）
-  - 每個版本都有 CI 驗證
-- 文件
-  - `doc/architecture.md`：整體架構與資料流
-  - `doc/ir-format.md`：`.ir` 格式規格
-  - `doc/externs.md`：已支援的外部函式清單與語意
-  - `doc/lean-upgrade.md`：升級 Lean 的步驟與常見 breaking change
+- [x] `.ir` 格式 `2` 凍結（規格見 `doc/ir-format.md`，版本 `1` 仍可讀取）
+- [x] 公開 API 承諾（`Rulean.Heap`/`Interp`/`Serialize`/`Extern`，見 `doc/architecture.md`）
+- [x] 相容性矩陣（README）
+- [x] `doc/architecture.md`：架構、執行模型、擴充方式
+- [x] `doc/ir-format.md`：格式規格
+- [x] `doc/externs.md`：外部函式清單與語意
+- [x] README：穩定承諾、文件索引
+- [ ] 遷移工具（目前版本 `1` → `2` 差異極小，重新打包即可）
+
+原始工作項目（規劃時的清單，供對照）：
+
+- `.ir` 格式 `1.0`：凍結語法，提供遷移工具（→ 格式 `2` 已凍結；遷移工具未做，重新打包即可）
+- 公開 API：`Rulean.Interp`、`Rulean.Serialize`、外部函式 registry 的穩定介面（→ 已承諾）
+- 相容性矩陣（→ 已列入 README）
+- 文件（→ architecture/ir-format/externs/lean-upgrade 都已就位）
 - 使用者體驗
-  - 安裝說明、範例集、疑難排解
-  - 清楚的錯誤代碼與訊息
+  - 安裝說明、範例集、疑難排解（→ README；範例集未做）
+  - 清楚的錯誤代碼與訊息（→ 錯誤分類見 `doc/architecture.md`；錯誤代碼未做）
 
 **驗收標準**：
 

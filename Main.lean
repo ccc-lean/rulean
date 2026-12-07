@@ -3,7 +3,7 @@ import Rulean.Serialize
 
 open Lean Rulean
 
-def ruleanVersion : String := "0.7.0"
+def ruleanVersion : String := "1.0.0"
 
 structure CliOptions where
   file : Option String := none
