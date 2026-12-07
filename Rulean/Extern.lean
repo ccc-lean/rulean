@@ -194,19 +194,16 @@ private def externTable (s : String) : Option (Array Value → M Value) :=
         | _ => throw "Array.size: 不是陣列"
       | none => throw "Array.size: 缺少參數"
   | "Array.push"    => some arrPush
-  -- IO：世界狀態參數原樣回傳，結果以 EStateM.Result 包裝
-  | "IO.getStdin"   => some fun args => do
+  -- IO：世界狀態參數不使用；stream 直接回傳（4.36 的呼叫端會自行投影）
+  | "IO.getStdin"   => some fun _ => do
       let getLine ← allocObj (.clo `Rulean.stdinGetLine 1 #[])
-      let st ← mkStream (.nat 0) getLine
-      pure st
-  | "IO.getStdout"  => some fun args => do
+      mkStream (.nat 0) getLine
+  | "IO.getStdout"  => some fun _ => do
       let putStr ← allocObj (.clo `Rulean.stdoutPutStr 2 #[])
-      let st ← mkStream putStr (.nat 0)
-      pure st
-  | "IO.getStderr"  => some fun args => do
+      mkStream putStr (.nat 0)
+  | "IO.getStderr"  => some fun _ => do
       let putStr ← allocObj (.clo `Rulean.stderrPutStr 2 #[])
-      let st ← mkStream putStr (.nat 0)
-      pure st
+      mkStream putStr (.nat 0)
   | "Rulean.stdoutPutStr" => some fun args => do
       let str ← strArg args 0 "putStr"
       emitOutput str

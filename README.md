@@ -29,6 +29,9 @@
 - 不需要手動安裝 Lean：專案根目錄的 `lean-toolchain` 指定了 `v4.36.0`，
   第一次執行 `lake` 時 elan 會自動下載該版本。
 
+目前支援並測試的 Lean 版本為 `v4.36.0`。升級 Lean 的流程與已知 breaking change
+請見 [`doc/lean-upgrade.md`](doc/lean-upgrade.md)。
+
 ## 建置
 
 ```bash
