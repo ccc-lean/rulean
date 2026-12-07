@@ -1,0 +1,14 @@
+name = "rulean"
+version = "0.1.0"
+defaultTargets = ["rulean", "rulean-build"]
+
+[[lean_lib]]
+name = "Rulean"
+
+[[lean_exe]]
+name = "rulean"
+root = "Main"
+
+[[lean_exe]]
+name = "rulean-build"
+root = "RuleanBuild"

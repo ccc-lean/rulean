@@ -1,0 +1,390 @@
+import Lean
+import Rulean.Samples
+import Rulean.Interp
+import Rulean.Serialize
+
+open Lean Rulean
+
+/-- 建立堆積上的 List Nat（nil = 純量 0，cons = tag 1 的物件）。 -/
+def mkListM : List Nat → M Value
+  | []      => pure (.nat 0)
+  | x :: xs => do
+    let t ← mkListM xs
+    allocObj (.ctor 1 `List.cons #[.nat x, t])
+
+partial def listOf (v : Value) : M (List Nat) := do
+  match v with
+  | .nat _ => pure []
+  | _ =>
+    match ← kindOf v "list" with
+    | .ctor _ _ fs => do
+      let hd := fs.getD 0 .irrelevant
+      let tl := fs.getD 1 .irrelevant
+      match hd with
+      | .nat n => do
+        let rest ← listOf tl
+        pure (n :: rest)
+      | _ => throw "list 元素不是 nat"
+    | _ => throw "不是 list"
+
+def natOf (v : Value) : M Nat :=
+  match v with
+  | .nat n => pure n
+  | _ => throw "不是 nat"
+
+def arrOf (v : Value) : M (Array Nat) := do
+  match ← kindOf v "array" with
+  | .arr es => es.mapM natOf
+  | _ => throw "不是陣列"
+
+partial def showVal (v : Value) : M String := do
+  match v with
+  | .nat n => pure (toString n)
+  | .float f => pure (toString f)
+  | .str s => pure s!"\"{s}\""
+  | .irrelevant => pure "◇"
+  | .ptr _ =>
+    match ← kindOf v "show" with
+    | .ctor _ name fs => do
+      let parts ← fs.mapM showVal
+      pure s!"{name}({String.intercalate ", " parts.toList})"
+    | .clo fn _ _ => pure s!"<closure {fn}>"
+    | .arr es => do
+      let parts ← es.mapM showVal
+      pure s!"#[{String.intercalate ", " parts.toList}]"
+
+def addrOf (v : Value) : Nat :=
+  match v with
+  | .ptr a => a
+  | _ => 0
+
+/-! ### 測試案例：每個案例都在獨立的堆積中執行 -/
+
+def tSumList (env : Environment) : M String := do
+  let l ← mkListM [1, 2, 3]
+  let r ← callFn (IR.findEnvDecl env) `sumList #[l]      -- sumList 的參數是借用的，呼叫端仍持有 l
+  decVal l                              -- 呼叫端釋放自己的參考
+  let h ← get
+  pure s!"{← showVal r} heap={h.objs.size}"
+
+def tSumListAcc (env : Environment) : M String := do
+  let l ← mkListM [1, 2, 3]
+  let r ← callFn (IR.findEnvDecl env) `sumListAcc #[.nat 10, l]
+  decVal l
+  let h ← get
+  pure s!"{← showVal r} heap={h.objs.size}"
+
+def tHeadOrEmpty (env : Environment) : M String := do
+  let l ← mkListM []
+  let r ← callFn (IR.findEnvDecl env) `headOr #[l]
+  pure (← showVal r)
+
+def tHeadOrTwo (env : Environment) : M String := do
+  let l ← mkListM [5, 6]
+  let r ← callFn (IR.findEnvDecl env) `headOr #[l]
+  decVal l
+  pure (← showVal r)
+
+/-- 獨占列表：addOne 應該原地修改，結果與輸入是同一個位址。 -/
+def tAddOneInPlace (env : Environment) : M String := do
+  let l ← mkListM [1, 2, 3]
+  let addr := addrOf l
+  let r ← callFn (IR.findEnvDecl env) `addOne #[l]       -- addOne 的參數是 owned，l 被消耗
+  let xs ← listOf r
+  let h ← get
+  pure s!"{xs} inplace={addrOf r == addr} heap={h.objs.size}"
+
+/-- 共享列表：rc = 2 時 addOne 必須複製，原列表不能被改動。 -/
+def tAddOneShared (env : Environment) : M String := do
+  let l ← mkListM [1, 2, 3]
+  let addr := addrOf l
+  incVal l                              -- 另一個持有者
+  let r ← callFn (IR.findEnvDecl env) `addOne #[l]
+  let orig ← listOf l
+  let xs ← listOf r
+  pure s!"{xs} orig={orig} copied={addrOf r != addr}"
+
+/-- 閉包：useClosure 結束後堆積應該完全釋放。 -/
+def tClosure (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `useClosure #[.nat 10]
+  let h ← get
+  pure s!"{← showVal r} heap={h.objs.size}"
+
+def tBuildArrInPlace (env : Environment) : M String := do
+  let a ← callFn (IR.findEnvDecl env) `Array.mkEmpty #[.irrelevant, .nat 0]
+  let addr := addrOf a
+  let r ← callFn (IR.findEnvDecl env) `buildArr #[.nat 3, a]
+  let xs ← arrOf r
+  let h ← get
+  pure s!"{xs} inplace={addrOf r == addr} heap={h.objs.size}"
+
+def tBuildArrShared (env : Environment) : M String := do
+  let a ← callFn (IR.findEnvDecl env) `Array.mkEmpty #[.irrelevant, .nat 0]
+  let addr := addrOf a
+  incVal a
+  let r ← callFn (IR.findEnvDecl env) `buildArr #[.nat 3, a]
+  let orig ← arrOf a
+  let xs ← arrOf r
+  pure s!"{xs} orig={orig} copied={addrOf r != addr}"
+
+def tArrLen (env : Environment) : M String := do
+  let a ← callFn (IR.findEnvDecl env) `Array.mkEmpty #[.irrelevant, .nat 0]
+  let r ← callFn (IR.findEnvDecl env) `buildArr #[.nat 3, a]
+  let n ← callFn (IR.findEnvDecl env) `arrLen #[r]       -- arrLen 的參數是借用的
+  decVal r
+  let h ← get
+  pure s!"{← showVal n} heap={h.objs.size}"
+
+def tGreet (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `greet #[.str "world"]
+  showVal r
+
+def tStrLen (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `strLen #[.str "héllo"]
+  showVal r
+
+def tSumTo (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `sumTo #[.nat 10]
+  showVal r
+
+def tSubSat (env : Environment) : M String := do
+  let a ← callFn (IR.findEnvDecl env) `subSat #[.nat 3, .nat 10]
+  let b ← callFn (IR.findEnvDecl env) `subSat #[.nat 10, .nat 3]
+  pure s!"{← showVal a} {← showVal b}"
+
+def tMulTwo (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `mulTwo #[.nat 21]
+  showVal r
+
+/-- 執行一個案例，比對結果與預期字串。 -/
+def runCase (label : String) (t : M String) (expected : String) : IO Bool := do
+  match t.run' {} with
+  | .ok got =>
+    if got == expected then
+      IO.println s!"PASS  {label} => {got}"
+      pure true
+    else
+      IO.println s!"FAIL  {label}: 得到 {got}，預期 {expected}"
+      pure false
+  | .error e =>
+    IO.println s!"FAIL  {label}: 錯誤 {e}"
+    pure false
+
+
+/-- 把換行換成可見的 \\n，方便比對。 -/
+def escOut (s : String) : String := s.replace "\n" "\\n"
+
+def tHelloIO (env : Environment) : M String := do
+  let out ← runIO (IR.findEnvDecl env) `helloIO
+  pure (escOut out)
+
+def tCountIO (env : Environment) : M String := do
+  let out ← runIO (IR.findEnvDecl env) `countIO #[.nat 3]
+  pure (escOut out)
+
+def tMainIO (env : Environment) : M String := do
+  let out ← runIO (IR.findEnvDecl env) `mainIO
+  pure (escOut out)
+
+def tNatRepr (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `Nat.reprFast #[.nat 12345]
+  showVal r
+
+def tStringPush (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `String.push #[.str "ab", .nat 99]
+  showVal r
+
+/-- 往返測試：收集 → 編碼 → 解碼，回傳解碼後的程式表。 -/
+def decodedProg (env : Environment) (entry : Name) : M Prog := do
+  let decls ← match reachable (IR.findEnvDecl env) entry with
+    | .ok ds => pure ds
+    | .error e => throw e
+  let text ← match encodeProgram entry decls with
+    | .ok t => pure t
+    | .error e => throw e
+  let (_, ds) ← match decodeProgram text with
+    | .ok r => pure r
+    | .error e => throw e
+  let table : Std.HashMap Name IR.Decl := ds.foldl (fun m d => m.insert d.name d) {}
+  pure (fun n => table[n]?)
+
+def tRTMainIO (env : Environment) : M String := do
+  let p ← decodedProg env `mainIO
+  let out ← runIO p `mainIO
+  pure (escOut out)
+
+def tRTHeadOr (env : Environment) : M String := do
+  let p ← decodedProg env `headOr
+  let l ← mkListM [5, 6]
+  let r ← callFn p `headOr #[l]
+  showVal r
+
+def tRTUseClosure (env : Environment) : M String := do
+  let p ← decodedProg env `useClosure
+  let r ← callFn p `useClosure #[.nat 10]
+  showVal r
+
+def tRTAddOne (env : Environment) : M String := do
+  let p ← decodedProg env `addOne
+  let l ← mkListM [1, 2, 3]
+  let r ← callFn p `addOne #[l]
+  let xs ← listOf r
+  pure s!"{xs}"
+
+def tRejectBad : M String :=
+  match decodeProgram "(foo bar)" with
+  | .error _ => pure "rejected"
+  | .ok _ => pure "accepted"
+
+
+def tPtSum (env : Environment) : M String := do
+  let pt ← callFn (IR.findEnvDecl env) `mkPt #[.nat 5]
+  let r ← callFn (IR.findEnvDecl env) `ptSum #[pt]
+  showVal r
+
+/-- 共享的 Pt：bumpY 必須複製，原物件的 y 不變。 -/
+def tBumpShared (env : Environment) : M String := do
+  let pt ← callFn (IR.findEnvDecl env) `mkPt #[.nat 1]
+  incVal pt
+  let q ← callFn (IR.findEnvDecl env) `bumpY #[pt]
+  let orig ← callFn (IR.findEnvDecl env) `ptSum #[pt]
+  let new ← callFn (IR.findEnvDecl env) `ptSum #[q]
+  pure s!"{← showVal orig} {← showVal new}"
+
+/-- 獨占的 Pt：bumpY 應該原地修改 sset。 -/
+def tBumpInPlace (env : Environment) : M String := do
+  let pt ← callFn (IR.findEnvDecl env) `mkPt #[.nat 1]
+  let addr := addrOf pt
+  let q ← callFn (IR.findEnvDecl env) `bumpY #[pt]
+  let r ← callFn (IR.findEnvDecl env) `ptSum #[q]
+  pure s!"{← showVal r} inplace={addrOf q == addr}"
+
+def tWrap8 (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `wrap8 #[.nat 10]
+  showVal r
+
+def tMixU64 (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `mixU64 #[.nat 12, .nat 5]
+  showVal r
+
+def tMixU64Big (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `mixU64 #[.nat (2 ^ 63), .nat 2]
+  showVal r
+
+def tRTPt (env : Environment) : M String := do
+  let p ← decodedProg env `ptSum
+  let pt ← callFn (IR.findEnvDecl env) `mkPt #[.nat 5]
+  let r ← callFn p `ptSum #[pt]
+  showVal r
+
+def tEcho (env : Environment) : M String := do
+  modify fun h => { h with input := "line1\nline2\n".toList }
+  let out ← runIO (IR.findEnvDecl env) `echoIO
+  pure (escOut out)
+
+def tErr (env : Environment) : M String := do
+  let out ← runIO (IR.findEnvDecl env) `errIO
+  let h ← get
+  pure s!"[{escOut out}] [{escOut h.errOutput}]"
+
+
+def tFmath (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `fmath #[.float 3.0, .float 4.0]
+  showVal r
+
+def tFstr (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `fstr #[.float 2.5]
+  showVal r
+
+def tFcmp (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `fcmp #[.float 1.0, .float 2.0]
+  let r2 ← callFn (IR.findEnvDecl env) `fcmp #[.float 3.0, .float 2.0]
+  pure s!"{← showVal r} {← showVal r2}"
+
+def tFneg (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `fneg #[.float 3.5]
+  showVal r
+
+def tFfloor (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `ffloor #[.float 2.7]
+  showVal r
+
+def tFtoU (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `ftoU #[.float 9.9]
+  showVal r
+
+def tFofNat (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `fofNat #[.nat 7]
+  showVal r
+
+def tRTFloat (env : Environment) : M String := do
+  let p ← decodedProg env `fmath
+  let r ← callFn p `fmath #[.float 3.0, .float 4.0]
+  showVal r
+
+def tShowF (env : Environment) : M String := do
+  let out ← runIO (IR.findEnvDecl env) `showF
+  pure (escOut out)
+
+/-- 失敗的 IO 動作：錯誤訊息應該來自 IO.Error.toString。 -/
+def tFailIO (env : Environment) : M String := do
+  try
+    let out ← runIO (IR.findEnvDecl env) `failIO
+    pure out
+  catch e =>
+    pure e
+
+
+#eval show CoreM Unit from do
+  let env ← getEnv
+  let cases : List (String × M String × String) := [
+    ("sumList [1,2,3]",        tSumList env,        "6 heap=0"),
+    ("sumListAcc 10 [1,2,3]",  tSumListAcc env,     "16 heap=0"),
+    ("headOr []",              tHeadOrEmpty env,    "100"),
+    ("headOr [5,6]",           tHeadOrTwo env,      "105"),
+    ("addOne 獨占（原地）",      tAddOneInPlace env,  "[2, 3, 4] inplace=true heap=3"),
+    ("addOne 共享（複製）",      tAddOneShared env,   "[2, 3, 4] orig=[1, 2, 3] copied=true"),
+    ("useClosure 10",          tClosure env,        "21 heap=0"),
+    ("buildArr 獨占（原地）",    tBuildArrInPlace env, "#[2, 1, 0] inplace=true heap=1"),
+    ("buildArr 共享（複製）",    tBuildArrShared env, "#[2, 1, 0] orig=#[] copied=true"),
+    ("arrLen（借用）",           tArrLen env,         "3 heap=0"),
+    ("greet（字串 extern）",     tGreet env,          "\"hello, world\""),
+    ("strLen（字串 extern）",    tStrLen env,         "5"),
+    ("sumTo 10",               tSumTo env,          "55"),
+    ("subSat（Nat.decLt/sub）", tSubSat env,         "0 7"),
+    ("mulTwo（Nat.mul）",        tMulTwo env,         "42"),
+    ("Nat.reprFast",           tNatRepr env,        "\"12345\""),
+    ("String.push",            tStringPush env,     "\"abc\""),
+    ("helloIO（IO.println）",    tHelloIO env,        "hello\\n"),
+    ("countIO 3（字串拼接）",     tCountIO env,        "n = 3\\ndone\\n"),
+    ("mainIO（多個 IO 串接）",    tMainIO env,         "hello\\nn = 3\\ndone\\nsum = 6\\n"),
+    ("RT mainIO（序列化往返）",  tRTMainIO env,       "hello\\nn = 3\\ndone\\nsum = 6\\n"),
+    ("RT headOr（join point）",  tRTHeadOr env,       "105"),
+    ("RT useClosure（閉包）",    tRTUseClosure env,   "21"),
+    ("RT addOne（case/reuse）",  tRTAddOne env,       "[2, 3, 4]"),
+    ("拒絕損壞的 .ir 檔",        tRejectBad,          "rejected"),
+    ("ptSum（純量欄位 sproj）",    tPtSum env,          "17"),
+    ("bumpY 共享（sset 複製）",    tBumpShared env,     "9 10"),
+    ("bumpY 獨占（sset 原地）",    tBumpInPlace env,    "10 inplace=true"),
+    ("wrap8（UInt8 模運算）",      tWrap8 env,          "4"),
+    ("mixU64（UInt64 位元運算）",  tMixU64 env,         "61"),
+    ("mixU64 溢位截斷",            tMixU64Big env,      "1152921504606846976"),
+    ("RT ptSum（往返含純量）",     tRTPt env,           "17"),
+    ("echoIO（IO.getStdin）",      tEcho env,           "got: line1\\n"),
+    ("errIO（IO.getStderr）",      tErr env,            "[] [oops\\n]"),
+    ("fmath（Float 算術）",        tFmath env,          toString ((3.0 + 4.0) * 2.0 - Float.sqrt 3.0)),
+    ("fstr（Float.toString）",     tFstr env,           "\"" ++ toString (2.5 : Float) ++ "\""),
+    ("fcmp（Float 比較）",         tFcmp env,           "1 0"),
+    ("fneg（Float 取負）",         tFneg env,           toString (-3.5 : Float)),
+    ("ffloor（Float.floor）",      tFfloor env,         toString (Float.floor 2.7)),
+    ("ftoU（Float → UInt64）",     tFtoU env,           "9"),
+    ("fofNat（Nat → Float）",      tFofNat env,         toString (Float.ofNat 7)),
+    ("RT fmath（Float 往返）",     tRTFloat env,        toString ((3.0 + 4.0) * 2.0 - Float.sqrt 3.0)),
+    ("showF（IO 輸出 Float）",     tShowF env,          toString ((3.0 + 4.0) * 2.0 - Float.sqrt 3.0) ++ "\\n"),
+    ("failIO（IO.Error 內容）",    tFailIO env,         "failIO 以錯誤結束: boom")
+  ]
+  let mut passed := 0
+  for (label, t, expected) in cases do
+    if ← runCase label t expected then
+      passed := passed + 1
+  IO.println s!"\n{passed}/{cases.length} 通過"
