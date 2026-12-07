@@ -11,21 +11,20 @@
 - 純量欄位：`sset`/`sproj`、`uset`/`uproj`
 - 閉包：`pap`、`ap`，含部分套用與過量套用
 - 引用計數：`inc`/`dec`、`isShared`，與 Lean runtime 的快路徑／複製語意一致
-- 外部函式：`Nat`、`Int`、無號整數、`Float`/`Float32`、`ByteArray`、常用 `String`/`Array`、基本 IO
-- IO：環境變數、虛擬檔案讀寫、`IO.Error` 顯示、`IO.Process.exit`、stdout/stderr 保序
+- 外部函式：`Nat`、`Int`、無號整數、`Float`/`Float32`、`ByteArray`、常用 `String`/`Array`、完整 IO
+- IO：即時輸出、按需求讀 stdin、環境變數、`IO.getArgs`、虛擬檔案系統（含 `Handle`）、
+  `IO.Error` 顯示、`IO.Process.exit`
 - `.ir` 格式 `2`、獨立執行器 `rulean`、打包工具 `rulean-build`
-- CLI：`--trace`、`--max-steps`、`--max-heap`、`--entry`、`--env`
-- 效能：`execBody` 指令迴圈、尾呼叫最佳化、`HashMap` 堆積、free list、`--stats`
-- 測試：`68/68` 通過，Lean toolchain 為 `v4.36.0`
+- CLI：`--trace`、`--max-steps`、`--max-heap`、`--entry`、`--env`、`--stats`、`--`
+- 效能：`execBody` 指令迴圈、尾呼叫最佳化、非尾呼叫續延堆疊、`HashMap` 堆積、free list、`--stats`
+- 測試：`72/72` 通過，Lean toolchain 為 `v4.36.0`
 
 主要缺口：
 
 - `struct`/`union` 型別仍只支援部分執行語意
-- 外部函式覆蓋率有限，`HashMap`、`Thunk`、`Task`、`IO.FS.Handle` 尚未支援
-- IO 仍是批次處理：stdin 一次讀完，輸出在程式結束後才實際寫出（但事件順序已保留）
-- 尾呼叫最佳化只覆蓋直接的 `let x := f ...; ret x`；非尾呼叫深遞迴仍受宿主堆疊限制
+- 外部函式覆蓋率有限，`HashMap`、`Thunk`、`Task` 尚未支援
 - 檔案 IO 是虛擬檔案系統，尚未直接存取真實檔案
-- 尚未提供 `IO.getArgs`
+- `IO.getArgs` 在 Lean `v4.36.0` 尚不存在（執行器已支援此外部函式）
 - 錯誤訊息缺少 IR 位置與完整作業系統錯誤碼
 
 ---
@@ -182,15 +181,16 @@
   - 完整對應 `IO.Error` 各建構子的顯示格式
   - 保留錯誤發生位置與作業系統錯誤碼
 
-**目前進度（v0.5.0）**：
+**目前進度（v0.7.0）**：
 
-- [x] stdout/stderr 交錯順序保留（輸出仍在程式結束後寫出）
-- [x] `IO.FS.readFile`/`writeFile`（虛擬檔案系統）
-- [x] `IO.getEnv`、`IO.Process.exit` 與離開碼
+- [x] stdout/stderr 即時輸出（交錯順序遵循宿主緩衝，與原生 Lean 一致）
+- [x] stdin 按需求讀取
+- [x] `IO.FS.readFile`/`writeFile`/`readBinFile`/`writeBinFile`（虛擬檔案系統）
+- [x] `IO.FS.Handle`：`mk`/`putStr`/`write`/`getLine`/`read`/`flush`/`rewind`/`truncate`/`isTty`
+- [x] `IO.getEnv`、`IO.getArgs`（`--` CLI 參數）、`IO.Process.exit` 與離開碼
 - [x] 常見 `IO.Error` 建構子的顯示格式
-- [ ] 串流 stdin、即時輸出
-- [ ] `IO.FS.Handle` 與真實檔案存取
-- [ ] `IO.getArgs`
+- [ ] 真實檔案存取（目前為虛擬檔案系統）
+- [ ] `IO.Error` 完整格式與 OS 錯誤碼
 
 **驗收標準**：
 
@@ -228,7 +228,7 @@
 - [x] `--stats`：指令、配置、釋放、峰值、目前物件數
 - [x] `scripts/bench.sh` 基準腳本
 - [x] 深尾遞迴測試（200000）
-- [ ] 完整 trampoline（非尾呼叫深遞迴）
+- [x] 非尾呼叫的續延堆疊（`Cont`）：深非尾遞迴不爆宿主堆疊（`sumTo` 100000）
 - [ ] 大程式與標準函式庫壓力測試
 
 **驗收標準**：

@@ -95,6 +95,14 @@ def reuseVal (v : Value) (k : Kind) : M Value := do
     pure v
   | _ => allocObj k
 
+/-- 非尾呼叫的返回位置：呼叫結束後要綁定的變數、呼叫端的環境與剩餘指令。 -/
+structure Cont where
+  x : IR.VarId
+  fr : Frame
+  jps : JPs
+  c : Name
+  b : IR.FnBody
+
 mutual
 
 /-- 呼叫一個函式：先查外部實作，再查環境中的 IR 宣告。 -/
@@ -219,6 +227,7 @@ partial def execBody (prog : Prog) (c0 : Name) (fr0 : Frame) (jps0 : JPs)
   let mut fr := fr0
   let mut jps := jps0
   let mut b := b0
+  let mut stack : List Cont := []
   let mut result : Option Value := none
   while result.isNone do
     tick c (cmdName b)
@@ -228,7 +237,14 @@ partial def execBody (prog : Prog) (c0 : Name) (fr0 : Frame) (jps0 : JPs)
       if r.idx == x.idx then
         if (externImpl? callee).isSome || callee == `IO.FS.Stream.putStrLn then
           let v ← evalExpr prog fr (.fap callee ys)
-          result := some v
+          match stack with
+          | k :: rest =>
+            stack := rest
+            fr := k.fr.insert k.x.idx v
+            jps := k.jps
+            c := k.c
+            b := k.b
+          | [] => result := some v
         else
           match prog callee with
           | some (.fdecl _ xs _ body _) =>
@@ -242,11 +258,39 @@ partial def execBody (prog : Prog) (c0 : Name) (fr0 : Frame) (jps0 : JPs)
             b := body
           | _ =>
             let v ← evalExpr prog fr (.fap callee ys)
-            result := some v
+            match stack with
+            | k :: rest =>
+              stack := rest
+              fr := k.fr.insert k.x.idx v
+              jps := k.jps
+              c := k.c
+              b := k.b
+            | [] => result := some v
       else
         let v ← evalExpr prog fr (.fap callee ys)
         fr := fr.insert x.idx v
         b := .ret (.var r)
+    | .vdecl x _ (.fap callee ys) body =>
+      if (externImpl? callee).isSome || callee == `IO.FS.Stream.putStrLn then
+        let v ← evalExpr prog fr (.fap callee ys)
+        fr := fr.insert x.idx v
+        b := body
+      else
+        match prog callee with
+        | some (.fdecl _ xs _ cbody _) =>
+          let args ← evalArgs fr ys
+          if xs.size != args.size then
+            throw s!"{callee}: 參數數量不符（需要 {xs.size}，收到 {args.size}）"
+          stack := { x, fr, jps, c, b := body } :: stack
+          fr := (xs.zip args).foldl
+            (fun m pv => m.insert pv.1.x.idx pv.2) RBMap.empty
+          jps := RBMap.empty
+          c := callee
+          b := cbody
+        | _ =>
+          let v ← evalExpr prog fr (.fap callee ys)
+          fr := fr.insert x.idx v
+          b := body
     | .vdecl x _ e body =>
       let v ← evalExpr prog fr e
       fr := fr.insert x.idx v
@@ -285,7 +329,16 @@ partial def execBody (prog : Prog) (c0 : Name) (fr0 : Frame) (jps0 : JPs)
           | .default _ => true) with
       | some alt => b := alt.body
       | none => throw s!"{c}: case 沒有符合的分支（tag={tag}）"
-    | .ret x => result := some (← evalArg fr x)
+    | .ret x =>
+      let v ← evalArg fr x
+      match stack with
+      | k :: rest =>
+        stack := rest
+        fr := k.fr.insert k.x.idx v
+        jps := k.jps
+        c := k.c
+        b := k.b
+      | [] => result := some v
     | .unreachable => throw s!"{c}: 執行到 unreachable"
     | .sset x n off y _ body =>
       let v ← lookupVar fr x

@@ -174,3 +174,28 @@ def loopTail (n acc : Nat) : Nat :=
 def deepTail (n : Nat) : Nat := loopTail n 0
 
 def benchMain : IO Unit := IO.println (toString (deepTail 1000000))
+
+def benchNonTail : IO Unit := IO.println (toString (sumTo 100000))
+
+def handleIO : IO Unit := do
+  let h ← IO.FS.Handle.mk "log.txt" .write
+  h.putStr "line1\nline2\n"
+  h.rewind
+  let l ← h.getLine
+  IO.print l
+  let r ← h.read 3
+  let s := match String.fromUTF8? r with
+    | some s => s
+    | none => ""
+  IO.print s
+  h.flush
+
+def truncateIO : IO Unit := do
+  let h ← IO.FS.Handle.mk "t.txt" .write
+  h.putStr "abcdef"
+  h.rewind
+  let _ ← h.read 3
+  h.truncate
+  h.rewind
+  let s ← h.readToEnd
+  IO.print s

@@ -3,17 +3,7 @@ import Rulean.Serialize
 
 open Lean Rulean
 
-def ruleanVersion : String := "0.6.0"
-
-/-- 程式開始前一次讀完標準輸入，交給解譯器的 stdin 緩衝區。 -/
-def readAllStdin : IO String := do
-  let stdin ← IO.getStdin
-  let mut acc := ""
-  repeat
-    let line ← stdin.getLine
-    if line.isEmpty then break
-    acc := acc ++ line
-  return acc
+def ruleanVersion : String := "0.7.0"
 
 structure CliOptions where
   file : Option String := none
@@ -23,6 +13,7 @@ structure CliOptions where
   maxObjs : Nat := 0
   envKeys : List String := []
   stats : Bool := false
+  programArgs : List String := []
 
 def usage : String :=
   "用法: rulean [選項] <程式.ir>\n\n" ++
@@ -34,7 +25,8 @@ def usage : String :=
   "  --max-heap <N>        堆積物件數上限（0 表示不限制）\n" ++
   "  --entry <名稱>        覆蓋 .ir 檔內的入口函式\n" ++
   "  --env <KEY>           提供程式可讀取的環境變數（可重複）\n" ++
-  "  --stats               輸出配置／釋放／峰值統計到標準錯誤\n"
+  "  --stats               輸出配置／釋放／峰值統計到標準錯誤\n" ++
+  "  -- <參數>...          把後續參數交給程式（IO.getArgs）\n"
 
 partial def parseArgs (args : List String) : Except String CliOptions :=
   let rec go (args : List String) (o : CliOptions) : Except String CliOptions :=
@@ -52,6 +44,7 @@ partial def parseArgs (args : List String) : Except String CliOptions :=
     | "--entry" :: name :: rest => go rest { o with entry := some name.toName }
     | "--env" :: key :: rest => go rest { o with envKeys := key :: o.envKeys }
     | "--stats" :: rest => go rest { o with stats := true }
+    | "--" :: rest => pure { o with programArgs := rest }
     | arg :: rest =>
       if arg.startsWith "-" then
         throw s!"未知選項: {arg}"
@@ -87,27 +80,21 @@ def main (args : List String) : IO UInt32 := do
     let table : Std.HashMap Name IR.Decl :=
       decls.foldl (fun m d => m.insert d.name d) {}
     let prog : Prog := fun n => table[n]?
-    let input ← readAllStdin
     let mut envList : List (String × String) := []
     for key in opts.envKeys do
       match ← IO.getEnv key with
       | some value => envList := (key, value) :: envList
       | none => pure ()
     let h0 : Heap := {
-      input := input.toList
       trace := opts.trace
       maxSteps := opts.maxSteps
       maxObjs := opts.maxObjs
       env := envList
+      args := opts.programArgs
+      streamOutput := true
     }
-    match runM (runIO prog entry) h0 with
-    | .ok (out, h) =>
-      if h.events.isEmpty then
-        IO.print out
-        IO.eprint h.errOutput
-      else
-        for (isOut, s) in h.events do
-          if isOut then IO.print s else IO.eprint s
+    match ← runM (runIO prog entry) h0 with
+    | .ok (_, h) =>
       if opts.trace then
         IO.eprintln s!"[執行完成] 共 {h.steps} 步，目前堆積 {h.objs.size} 個物件"
         for line in h.traceLog do

@@ -30,6 +30,13 @@ structure Obj where
   /-- 純量欄位，鍵為位元組位址（sset 為 8*n+offset，uset 為 8*i）。 -/
   sc : RBMap Nat Value compare := RBMap.empty
 
+/-- 虛擬檔案 handle：路徑、開啟模式與目前位置。 -/
+structure VHandle where
+  fd : Nat
+  path : String
+  mode : Nat
+  pos : Nat := 0
+
 /-- 堆積：位址 → 物件，外加下一個可用位址與執行期設定。 -/
 structure Heap where
   objs : Std.HashMap Nat Obj := {}
@@ -52,6 +59,13 @@ structure Heap where
   files : RBMap String String compare := RBMap.empty
   /-- 程式可讀取的環境變數。 -/
   env : List (String × String) := []
+  /-- 命令列參數。 -/
+  args : List String := []
+  /-- 是否把輸出即時寫到真正的 stdout/stderr（執行器使用；測試預設關閉）。 -/
+  streamOutput : Bool := false
+  /-- 虛擬檔案 handle。 -/
+  handles : RBMap Nat VHandle compare := RBMap.empty
+  nextHandle : Nat := 1
   /-- 輸出事件，`true` 表示 stdout、`false` 表示 stderr，用來保留先後順序。 -/
   events : List (Bool × String) := []
   /-- 已執行的 IR 指令數。 -/
@@ -67,29 +81,27 @@ structure Heap where
   /-- 目前執行的函式，用於錯誤訊息。 -/
   currentFn : Name := .anonymous
 
-/-- 解譯器的計算單元：狀態為堆積，錯誤為字串。
+/-- 解譯器的計算單元：狀態為堆積，錯誤為字串，底層可以執行 `IO`。
     使用 `ExceptT` 包在 `StateT` 外層，讓發生錯誤時仍能取得最後的堆積狀態。 -/
-abbrev M := ExceptT String (StateT Heap Id)
-
-instance {α : Type} : Inhabited (M α) := ⟨fun _ => (Except.error "inhabited", {})⟩
+abbrev M := ExceptT String (StateT Heap IO)
 
 /-- 執行 `M` 計算，回傳結果與最終堆積；錯誤時仍保留堆積。 -/
-def runM (t : M α) (h : Heap := {}) : Except String (α × Heap) :=
-  let (res, h') := (t.run h).run
+def runM (t : M α) (h : Heap := {}) : IO (Except String (α × Heap)) := do
+  let (res, h') ← (ExceptT.run t).run h
   match res with
-  | .ok a => .ok (a, h')
-  | .error e =>
+  | Except.ok a => pure (Except.ok (a, h'))
+  | Except.error e =>
     let suffix :=
       if h'.trace && !h'.traceLog.isEmpty then
         "\n[執行軌跡]\n" ++ String.intercalate "\n" h'.traceLog
       else ""
-    .error (e ++ suffix)
+    pure (Except.error (e ++ suffix))
 
 /-- 執行 `M` 計算，只回傳結果。 -/
-def runM' (t : M α) (h : Heap := {}) : Except String α :=
-  match runM t h with
-  | .ok (a, _) => .ok a
-  | .error e => .error e
+def runM' (t : M α) (h : Heap := {}) : IO (Except String α) := do
+  match ← runM t h with
+  | Except.ok (a, _) => pure (Except.ok a)
+  | Except.error e => pure (Except.error e)
 
 /-- 保留最近 100 筆軌跡。 -/
 def trimTrace (l : List String) : List String :=

@@ -270,9 +270,52 @@ def tArrayOps (env : Environment) : M String := do
     {arrAppendOne (arrSetOne (buildArr 3 #[])) #[1, 0]} {arrExtractOne (arrAppendOne (arrSetOne (buildArr 3 #[])) #[1, 0])}"
   pure (if s!"{← natOf v} {xs} {ys}" == expected then "match" else "mismatch")
 
+/-- 取出 IO 結果中的成功值。 -/
+def ioValue (v : Value) : M Value := do
+  match ← kindOf v "io" with
+  | .ctor tag _ fs =>
+    if tag == 0 then pure (fs.getD 0 .irrelevant) else throw "IO 結果為錯誤"
+  | _ => throw "IO 結果格式錯誤"
+
+partial def stringsOf (v : Value) : M (List String) := do
+  match v with
+  | .nat _ => pure []
+  | _ =>
+    match ← kindOf v "list" with
+    | .ctor _ _ fs =>
+      match fs.getD 0 .irrelevant with
+      | .str s => do
+        let rest ← stringsOf (fs.getD 1 .irrelevant)
+        pure (s :: rest)
+      | _ => throw "list 元素不是字串"
+    | _ => throw "不是 list"
+
+/-- v0.5：IO.getArgs 讀取命令列參數。 -/
+def tArgs (env : Environment) : M String := do
+  modify fun h => { h with args := ["alpha", "beta"] }
+  let r ← callFn (IR.findEnvDecl env) `IO.getArgs #[.nat 0]
+  let v ← ioValue r
+  let xs ← stringsOf v
+  pure (String.intercalate "," xs)
+
+/-- v0.5：IO.FS.Handle 寫入、rewind、getLine、read、flush。 -/
+def tHandle (env : Environment) : M String := do
+  let out ← runIO (IR.findEnvDecl env) `handleIO
+  pure (out.replace "\n" "\\n")
+
+/-- v0.5：IO.FS.Handle.truncate 與 readToEnd。 -/
+def tTruncate (env : Environment) : M String := do
+  let out ← runIO (IR.findEnvDecl env) `truncateIO
+  pure (out.replace "\n" "\\n")
+
 /-- v0.6：深尾遞迴不應造成宿主堆疊溢位。 -/
 def tDeepTail (env : Environment) : M String := do
   let r ← callFn (IR.findEnvDecl env) `deepTail #[.nat 200000]
+  pure (← showVal r)
+
+/-- v0.6：深非尾遞迴也透過顯式續延堆疊執行，不爆宿主堆疊。 -/
+def tDeepNonTail (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `sumTo #[.nat 10000]
   pure (← showVal r)
 
 /-- v0.6：堆積統計與 free list。 -/
@@ -364,7 +407,7 @@ def tDeclInfo : M String := do
 
 /-- 執行一個案例，比對結果與預期字串。 -/
 def runCase (label : String) (t : M String) (expected : String) : IO Bool := do
-  match runM' t {} with
+  match ← runM' t {} with
   | .ok got =>
     if got == expected then
       IO.println s!"PASS  {label} => {got}"
@@ -627,8 +670,12 @@ def tFailIO (env : Environment) : M String := do
     ("環境變數（v0.5）",            tEnv env,            "V none"),
     ("虛擬檔案讀寫（v0.5）",        tFiles env,          "old hello"),
     ("檔案不存在錯誤（v0.5）",      tMissingFile env,    "missing"),
+    ("命令列參數（v0.5）",          tArgs env,           "alpha,beta"),
+    ("檔案 Handle（v0.5）",         tHandle env,         "line1\\nlin"),
+    ("Handle 截斷（v0.5）",         tTruncate env,       "abc"),
     ("離開碼（v0.5）",              tExitCode env,       "exit3"),
     ("深尾遞迴（v0.6）",            tDeepTail env,       "200000"),
+    ("深非尾遞迴（v0.6）",          tDeepNonTail env,    "50005000"),
     ("堆積統計（v0.6）",            tStats env,          "stats-ok")
   ]
   let mut passed := 0

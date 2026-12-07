@@ -23,9 +23,14 @@
   - `ByteArray`：`mk`、`size`、`get!`、`set!`、`push`
   - `Float`：`add`、`sub`、`mul`、`div`、`neg`、`sqrt`、`floor`、`ceil`、`exp`、`log`、`sin`、`cos`、比較、`ofNat`、`ofScientific`（浮點數字面值）、`toString`、`toUInt64`
   - `Float32`：與 `Float` 對稱的算術、比較、`ofNat`、`ofScientific`、`toString`、`toUInt64`
-  - `IO`：`getStdin`、`getStdout`、`getStderr`、`getEnv`、`FS.readFile`/`writeFile`、`Process.exit`，
-    以及 `IO.FS.Stream.putStrLn`、`IO.Error.toString`
-  - 檔案 IO 目前是**虛擬檔案系統**（存在堆積狀態中），適合測試與沙箱，尚未直接存取真實檔案
+  - `IO`：`getStdin`、`getStdout`、`getStderr`、`getEnv`、`getArgs`、`Process.exit`、
+    `FS.readFile`/`writeFile`、`FS.readBinFile`/`writeBinFile`、
+    `FS.Handle.mk`/`putStr`/`write`/`getLine`/`read`/`flush`/`rewind`/`truncate`/`isTty`、
+    以及 `IO.FS.Stream.putStrLn`、`IO.Error.toString`、
+    `ByteArray.append`/`copySlice`/`validateUTF8`、`String.ofByteArray`
+  - 檔案 IO 目前是**虛擬檔案系統**（存在解譯器堆積中），不會讀寫真實檔案
+  - `IO.getArgs` 在 Lean `v4.36.0` 還不存在，程式無法直接呼叫；
+    執行器仍提供此外部函式，未來 Lean 版本加入後即可使用
 - **外部函式 registry**：`Rulean/Extern.lean` 的 `registry` 集中登錄新增函式，並提供
   `externImplWith` 供之後擴充
 - **序列化**：把入口函式與它用到的 IR 打包成 `.ir` 文字檔
@@ -57,7 +62,7 @@ lake build Rulean
 lake env lean Rulean/Test.lean
 ```
 
-應該看到 `68/68 通過`。測試涵蓋：
+應該看到 `72/72 通過`。測試涵蓋：
 
 - 第一版的 `sumList`、`sumListAcc`（`case`、`proj`、`fap`）
 - join point（`headOr`）
@@ -72,8 +77,9 @@ lake env lean Rulean/Test.lean
 - v0.2 的執行限制（步數／堆積上限）、執行軌跡與 `DeclInfo` 往返
 - v0.3 的差分測試：乘積型別、`Option`、`Except`、巢狀純量結構與 `box`/`unbox`
 - v0.4 的 `Int`、`Float32`、`ByteArray`、`Array.set!`/`get`/`append`/`extract`
-- v0.5 的輸出保序、環境變數、虛擬檔案讀寫、檔案錯誤與離開碼
-- v0.6 的深尾遞迴（200000）、free list 重用與堆積統計
+- v0.5 的輸出保序、環境變數、虛擬檔案讀寫、檔案錯誤、離開碼、
+  `IO.getArgs`、`IO.FS.Handle`（寫入／rewind／getLine／read／truncate）
+- v0.6 的深尾遞迴（200000）、深非尾遞迴、free list 重用與堆積統計
 
 另外，`Rulean/Run.lean` 會在編譯期執行 `mainIO`，並把它的輸出印到建置紀錄中：
 
@@ -121,6 +127,7 @@ lake exe rulean --max-steps 1000000 --max-heap 100000 hello.ir
 lake exe rulean --entry helloIO hello.ir
 lake exe rulean --env PATH hello.ir
 lake exe rulean --stats hello.ir
+lake exe rulean hello.ir -- arg1 arg2
 ```
 
 - `--trace`：把最近 100 筆 IR 指令軌跡印到標準錯誤，錯誤發生時也會附在訊息後。
@@ -129,6 +136,7 @@ lake exe rulean --stats hello.ir
 - `--entry NAME`：覆蓋 `.ir` 檔內記錄的入口函式。
 - `--env KEY`：把目前行程的 `KEY` 環境變數提供給程式（可重複）。
 - `--stats`：把指令數、配置／釋放次數、峰值與目前物件數印到標準錯誤。
+- `-- 參數...`：把 `--` 之後的參數交給程式（`IO.getArgs`）。
 - `IO.Process.exit n` 會以離開碼 `n` 結束執行。
 
 `.ir` 格式目前為版本 `2`，會保留 `DeclInfo` 的 `maxJp`／`maxVar`，並以結尾標記
@@ -136,12 +144,11 @@ lake exe rulean --stats hello.ir
 
 ### 標準輸入與標準輸出
 
-- **stdin**：執行器在程式開始前會把標準輸入一次讀完，然後交給程式。
-  因此在終端機中執行時，程式會等到你按 Ctrl-D（EOF）才真正開始。用管線或檔案輸入則沒有這個問題：
-
-  ```bash
-  printf 'hi there\nsecond\n' | lake exe rulean echo.ir
-  ```
+- **stdin**：程式呼叫 `getLine` 時才向真正的 stdin 讀取（按需求讀取）。
+  測試時也可以在堆積狀態預先放好輸入內容。
+- **stdout/stderr**：輸出在產生時就寫到真正的 stdout/stderr（即時輸出）；
+  同一條 stream 內的先後順序一定保留，stdout 與 stderr 的交錯順序則遵循宿主的緩衝行為
+  （與原生 Lean 程式一致）。
 
 - **stdout 與 stderr**：兩者都在程式結束後才印出，因此兩者之間的先後順序不會保留。
   stdout 印到標準輸出，stderr 印到標準錯誤，可以分別重新導向。
@@ -231,12 +238,11 @@ rulean/
 
 - **外部函式有限**：只實作了上面列出的函式。其他 `extern`（例如 `HashMap`、`Thunk`、`Task`、
   檔案系統、`Float32`、`Float` 的其餘函式）會在執行時報「尚未實作」。
-- **IO 錯誤的顯示是近似的**：`userError` 與 Lean 的顯示完全相同，其餘錯誤種類目前只顯示「建構子名稱(欄位)」，
-  沒有照 Lean 的格式逐一處理。目前也還沒有任何 Lean 端的檔案 IO 會產生這些錯誤。
-- **輸出在程式結束後才印出**：目前會保留 stdout／stderr 的交錯順序，但實際寫出仍等程式結束。
-- **stdin 一次讀完**：見上方「標準輸入與標準輸出」。
-- **檔案 IO 是虛擬的**：`IO.FS.readFile`/`writeFile` 只操作解譯器堆積中的檔案表，
-  不會讀寫真實檔案。
+- **IO 錯誤的顯示是近似的**：`userError` 與 Lean 的顯示完全相同，其餘錯誤種類目前只顯示「人類可讀標籤(欄位)」，
+  沒有照 Lean 的格式逐一處理。
+- **檔案 IO 是虛擬的**：`IO.FS.readFile`/`writeFile`/`Handle` 只操作解譯器堆積中的檔案表，
+  不會讀寫真實檔案；路徑與權限的錯誤以 `userError` 近似。
+- **`IO.getArgs` 在 Lean `v4.36.0` 不存在**：執行器已實作此外部函式，但程式要等 Lean 提供後才能呼叫。
 - **效能**：這是解譯器，沒有任何最佳化，只適合學習與小程式。
 
 ## 疑難排解
