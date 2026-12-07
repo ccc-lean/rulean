@@ -23,7 +23,7 @@ fi
 
 echo "==> CLI"
 version="$(lake exe rulean --version)"
-if [[ "$version" != "rulean 0.2.0" ]]; then
+if [[ "$version" != "rulean 0.6.0" ]]; then
   echo "--version 輸出不符: $version" >&2
   exit 1
 fi
@@ -34,6 +34,8 @@ fi
 grep -q "資源耗盡" "$tmpdir/limit.err"
 lake exe rulean --trace "$tmpdir/main.ir" >/dev/null 2>"$tmpdir/trace.err"
 grep -q "執行完成" "$tmpdir/trace.err"
+lake exe rulean --stats "$tmpdir/main.ir" >/dev/null 2>"$tmpdir/stats.err"
+grep -q "\[統計\]" "$tmpdir/stats.err"
 
 lake exe rulean-build Rulean.Samples writeReadIO -o "$tmpdir/write.ir"
 write_out="$(lake exe rulean "$tmpdir/write.ir")"

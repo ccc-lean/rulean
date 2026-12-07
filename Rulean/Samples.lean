@@ -164,3 +164,13 @@ def missingFileIO : IO Unit := do
   pure ()
 
 def exitIO : IO Unit := IO.Process.exit 3
+
+
+def loopTail (n acc : Nat) : Nat :=
+  match n with
+  | 0 => acc
+  | n+1 => loopTail n (acc+1)
+
+def deepTail (n : Nat) : Nat := loopTail n 0
+
+def benchMain : IO Unit := IO.println (toString (deepTail 1000000))

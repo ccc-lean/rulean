@@ -270,6 +270,19 @@ def tArrayOps (env : Environment) : M String := do
     {arrAppendOne (arrSetOne (buildArr 3 #[])) #[1, 0]} {arrExtractOne (arrAppendOne (arrSetOne (buildArr 3 #[])) #[1, 0])}"
   pure (if s!"{← natOf v} {xs} {ys}" == expected then "match" else "mismatch")
 
+/-- v0.6：深尾遞迴不應造成宿主堆疊溢位。 -/
+def tDeepTail (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `deepTail #[.nat 200000]
+  pure (← showVal r)
+
+/-- v0.6：堆積統計與 free list。 -/
+def tStats (env : Environment) : M String := do
+  let _ ← callFn (IR.findEnvDecl env) `useClosure #[.nat 10]
+  let h ← get
+  let reused := h.free.length > 0
+  pure (if h.allocs > 0 && h.frees > 0 && h.peakObjs > 0 && h.objs.size == 0 && reused
+    then "stats-ok" else s!"allocs={h.allocs} frees={h.frees} peak={h.peakObjs} live={h.objs.size} free={h.free.length}")
+
 /-- v0.5：stdout/stderr 的交錯順序被保留。 -/
 def tInterleave (env : Environment) : M String := do
   let _ ← runIO (IR.findEnvDecl env) `interleaveIO
@@ -614,7 +627,9 @@ def tFailIO (env : Environment) : M String := do
     ("環境變數（v0.5）",            tEnv env,            "V none"),
     ("虛擬檔案讀寫（v0.5）",        tFiles env,          "old hello"),
     ("檔案不存在錯誤（v0.5）",      tMissingFile env,    "missing"),
-    ("離開碼（v0.5）",              tExitCode env,       "exit3")
+    ("離開碼（v0.5）",              tExitCode env,       "exit3"),
+    ("深尾遞迴（v0.6）",            tDeepTail env,       "200000"),
+    ("堆積統計（v0.6）",            tStats env,          "stats-ok")
   ]
   let mut passed := 0
   for (label, t, expected) in cases do

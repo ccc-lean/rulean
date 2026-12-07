@@ -1,4 +1,5 @@
 import Lean
+import Std.Data.HashMap
 
 open Lean
 
@@ -31,8 +32,16 @@ structure Obj where
 
 /-- 堆積：位址 → 物件，外加下一個可用位址與執行期設定。 -/
 structure Heap where
-  objs : RBMap Nat Obj compare := RBMap.empty
+  objs : Std.HashMap Nat Obj := {}
+  /-- 已釋放、可重用的位址。 -/
+  free : List Nat := []
   next : Nat := 1
+  /-- 累計配置次數。 -/
+  allocs : Nat := 0
+  /-- 累計釋放次數。 -/
+  frees : Nat := 0
+  /-- 曾同時存在的最大物件數。 -/
+  peakObjs : Nat := 0
   /-- 標準輸出的累積內容（測試時直接比對這裡）。 -/
   output : String := ""
   /-- 標準錯誤的累積內容。 -/
@@ -101,7 +110,7 @@ def Kind.children : Kind → Array Value
   | .arr es      => es
 
 def getObj (a : Nat) : M Obj := do
-  match (← get).objs.find? a with
+  match (← get).objs[a]? with
   | some o => pure o
   | none   => throw s!"懸空指標 ptr({a})"
 
@@ -109,14 +118,19 @@ def putObj (a : Nat) (o : Obj) : M Unit :=
   modify fun h => { h with objs := h.objs.insert a o }
 
 def delObj (a : Nat) : M Unit :=
-  modify fun h => { h with objs := h.objs.erase a }
+  modify fun h => { h with objs := h.objs.erase a, free := a :: h.free, frees := h.frees + 1 }
 
 def allocObj (k : Kind) : M Value := do
   let h ← get
   if h.maxObjs != 0 && h.objs.size >= h.maxObjs then
     throw s!"[資源耗盡] 堆積物件數超過上限 {h.maxObjs}（於 {h.currentFn}，第 {h.steps} 步）"
-  set { h with next := h.next + 1, objs := h.objs.insert h.next { rc := 1, kind := k } }
-  pure (.ptr h.next)
+  let (a, h1) : Nat × Heap :=
+    match h.free with
+    | a :: rest => (a, { h with free := rest })
+    | [] => (h.next, { h with next := h.next + 1 })
+  let objs := h1.objs.insert a { rc := 1, kind := k }
+  set { h1 with objs, allocs := h1.allocs + 1, peakObjs := max h1.peakObjs objs.size }
+  pure (.ptr a)
 
 /-- 增加引用計數（純量無動作）。 -/
 def incVal (v : Value) (n : Nat := 1) : M Unit :=

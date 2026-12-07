@@ -57,7 +57,7 @@ lake build Rulean
 lake env lean Rulean/Test.lean
 ```
 
-應該看到 `66/66 通過`。測試涵蓋：
+應該看到 `68/68 通過`。測試涵蓋：
 
 - 第一版的 `sumList`、`sumListAcc`（`case`、`proj`、`fap`）
 - join point（`headOr`）
@@ -73,6 +73,7 @@ lake env lean Rulean/Test.lean
 - v0.3 的差分測試：乘積型別、`Option`、`Except`、巢狀純量結構與 `box`/`unbox`
 - v0.4 的 `Int`、`Float32`、`ByteArray`、`Array.set!`/`get`/`append`/`extract`
 - v0.5 的輸出保序、環境變數、虛擬檔案讀寫、檔案錯誤與離開碼
+- v0.6 的深尾遞迴（200000）、free list 重用與堆積統計
 
 另外，`Rulean/Run.lean` 會在編譯期執行 `mainIO`，並把它的輸出印到建置紀錄中：
 
@@ -119,6 +120,7 @@ lake exe rulean --trace hello.ir
 lake exe rulean --max-steps 1000000 --max-heap 100000 hello.ir
 lake exe rulean --entry helloIO hello.ir
 lake exe rulean --env PATH hello.ir
+lake exe rulean --stats hello.ir
 ```
 
 - `--trace`：把最近 100 筆 IR 指令軌跡印到標準錯誤，錯誤發生時也會附在訊息後。
@@ -126,6 +128,7 @@ lake exe rulean --env PATH hello.ir
 - `--max-heap N`：堆積物件數上限；`0` 表示不限制。
 - `--entry NAME`：覆蓋 `.ir` 檔內記錄的入口函式。
 - `--env KEY`：把目前行程的 `KEY` 環境變數提供給程式（可重複）。
+- `--stats`：把指令數、配置／釋放次數、峰值與目前物件數印到標準錯誤。
 - `IO.Process.exit n` 會以離開碼 `n` 結束執行。
 
 `.ir` 格式目前為版本 `2`，會保留 `DeclInfo` 的 `maxJp`／`maxVar`，並以結尾標記
@@ -158,6 +161,17 @@ lake exe rulean my.ir
 入口函式必須是 `IO` 動作，例如 `def main : IO Unit := IO.println "hi"`。
 純函式（如 `sumList`）也可以打包，但執行器只會執行 `IO` 入口，純函式的回傳值不會顯示。
 
+## 效能
+
+`execBody` 已改為明確的指令迴圈，並對 `let x := f ...; ret x` 的尾呼叫直接切換函式環境，
+因此深尾遞迴不會隨呼叫深度增加宿主堆疊。堆積改用 `HashMap`，並以 free list 重用已釋放的位址。
+
+```bash
+./scripts/bench.sh
+```
+
+會執行 `deepTail 1000000` 三次，並用 `--stats` 印出指令數、配置／釋放次數與峰值物件數。
+
 ## 專案結構
 
 ```
@@ -171,11 +185,12 @@ rulean/
 │   ├── Interp.lean        # IR 解譯器：callFn、execBody、runIO 等
 │   ├── Serialize.lean     # .ir 格式的編碼/解碼、傳遞閉包收集（reachable）
 │   ├── Samples.lean       # 範例 Lean 函式
-│   ├── Test.lean          # 測試（66 個案例）
+│   ├── Test.lean          # 測試（68 個案例）
 │   ├── Run.lean           # 編譯期執行 mainIO 並印出輸出
 │   ├── Fuzz.lean          # 以損壞/截斷輸入測試序列化解碼器
 │   └── Dump.lean          # IR 傾印工具：列印指定名稱的 IR（需自行修改名稱清單）
 ├── scripts/check.sh       # 建置、測試、端到端與 CLI 檢查
+├── scripts/bench.sh       # 效能基準：deepTail 1000000
 ├── .github/workflows/     # CI
 ├── Main.lean              # 執行器 rulean 的入口
 └── RuleanBuild.lean       # 建置工具 rulean-build 的入口

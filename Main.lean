@@ -3,7 +3,7 @@ import Rulean.Serialize
 
 open Lean Rulean
 
-def ruleanVersion : String := "0.2.0"
+def ruleanVersion : String := "0.6.0"
 
 /-- 程式開始前一次讀完標準輸入，交給解譯器的 stdin 緩衝區。 -/
 def readAllStdin : IO String := do
@@ -22,6 +22,7 @@ structure CliOptions where
   maxSteps : Nat := 0
   maxObjs : Nat := 0
   envKeys : List String := []
+  stats : Bool := false
 
 def usage : String :=
   "用法: rulean [選項] <程式.ir>\n\n" ++
@@ -32,7 +33,8 @@ def usage : String :=
   "  --max-steps <N>       指令數上限（0 表示不限制）\n" ++
   "  --max-heap <N>        堆積物件數上限（0 表示不限制）\n" ++
   "  --entry <名稱>        覆蓋 .ir 檔內的入口函式\n" ++
-  "  --env <KEY>           提供程式可讀取的環境變數（可重複）\n"
+  "  --env <KEY>           提供程式可讀取的環境變數（可重複）\n" ++
+  "  --stats               輸出配置／釋放／峰值統計到標準錯誤\n"
 
 partial def parseArgs (args : List String) : Except String CliOptions :=
   let rec go (args : List String) (o : CliOptions) : Except String CliOptions :=
@@ -49,6 +51,7 @@ partial def parseArgs (args : List String) : Except String CliOptions :=
       | none => throw s!"--max-heap 需要非負整數，得到 {n}"
     | "--entry" :: name :: rest => go rest { o with entry := some name.toName }
     | "--env" :: key :: rest => go rest { o with envKeys := key :: o.envKeys }
+    | "--stats" :: rest => go rest { o with stats := true }
     | arg :: rest =>
       if arg.startsWith "-" then
         throw s!"未知選項: {arg}"
@@ -109,6 +112,8 @@ def main (args : List String) : IO UInt32 := do
         IO.eprintln s!"[執行完成] 共 {h.steps} 步，目前堆積 {h.objs.size} 個物件"
         for line in h.traceLog do
           IO.eprintln line
+      if opts.stats then
+        IO.eprintln s!"[統計] 指令 {h.steps}，配置 {h.allocs}，釋放 {h.frees}，峰值 {h.peakObjs}，目前 {h.objs.size}"
       return 0
     | .error e =>
       let firstLine := (e.splitOn "\n").headD e

@@ -3,7 +3,7 @@
 本文件規劃 Rulean 從目前版本到 `v1.0` 的演進方向。版本號採用語意化版本：
 `v0.x` 期間不保證 API 與 `.ir` 格式穩定；`v1.0` 之後才承諾向後相容。
 
-## 現況（v0.5.x）
+## 現況（v0.6.x）
 
 目前專案已具備：
 
@@ -15,13 +15,15 @@
 - IO：環境變數、虛擬檔案讀寫、`IO.Error` 顯示、`IO.Process.exit`、stdout/stderr 保序
 - `.ir` 格式 `2`、獨立執行器 `rulean`、打包工具 `rulean-build`
 - CLI：`--trace`、`--max-steps`、`--max-heap`、`--entry`、`--env`
-- 測試：`66/66` 通過，Lean toolchain 為 `v4.36.0`
+- 效能：`execBody` 指令迴圈、尾呼叫最佳化、`HashMap` 堆積、free list、`--stats`
+- 測試：`68/68` 通過，Lean toolchain 為 `v4.36.0`
 
 主要缺口：
 
 - `struct`/`union` 型別仍只支援部分執行語意
 - 外部函式覆蓋率有限，`HashMap`、`Thunk`、`Task`、`IO.FS.Handle` 尚未支援
 - IO 仍是批次處理：stdin 一次讀完，輸出在程式結束後才實際寫出（但事件順序已保留）
+- 尾呼叫最佳化只覆蓋直接的 `let x := f ...; ret x`；非尾呼叫深遞迴仍受宿主堆疊限制
 - 檔案 IO 是虛擬檔案系統，尚未直接存取真實檔案
 - 尚未提供 `IO.getArgs`
 - 錯誤訊息缺少 IR 位置與完整作業系統錯誤碼
@@ -216,6 +218,18 @@
   - 記錄每次版本的執行時間與記憶體，避免效能回歸
 - 大程式測試
   - 以 Lean 標準函式庫中的小模組為壓力測試
+
+**目前進度（v0.6.0）**：
+
+- [x] `execBody` 改為明確的指令迴圈
+- [x] 尾呼叫最佳化（`let x := f ...; ret x`）
+- [x] 堆積改用 `HashMap`
+- [x] free list 重用位址
+- [x] `--stats`：指令、配置、釋放、峰值、目前物件數
+- [x] `scripts/bench.sh` 基準腳本
+- [x] 深尾遞迴測試（200000）
+- [ ] 完整 trampoline（非尾呼叫深遞迴）
+- [ ] 大程式與標準函式庫壓力測試
 
 **驗收標準**：
 

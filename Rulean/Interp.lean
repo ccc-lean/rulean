@@ -213,59 +213,93 @@ partial def cmdName : IR.FnBody → String
   | .sset x n off _ _ _ => s!"sset x_{x.idx}[{n},{off}]"
   | .uset x i _ _ => s!"uset x_{x.idx}[{i}]"
 
-partial def execBody (prog : Prog) (c : Name) (fr : Frame) (jps : JPs)
-    (b : IR.FnBody) : M Value := do
-  tick c (cmdName b)
-  match b with
-  | .vdecl x _ e b => do
-    let v ← evalExpr prog fr e
-    execBody prog c (fr.insert x.idx v) jps b
-  | .jdecl j xs v b =>
-    execBody prog c fr (jps.insert j.idx (xs, v)) b
-  | .jmp j ys => do
-    match jps.find? j.idx with
-    | some (xs, v) => do
-      let args ← evalArgs fr ys
-      let fr' := (xs.zip args).foldl (fun m pv => m.insert pv.1.x.idx pv.2) fr
-      execBody prog c fr' jps v
-    | none => throw s!"{c}: jmp 到未宣告的 join point block_{j.idx}"
-  | .inc x n _ _ b => do
-    incVal (← lookupVar fr x) n
-    execBody prog c fr jps b
-  | .dec x _ _ _ b => do
-    decVal (← lookupVar fr x)
-    execBody prog c fr jps b
-  | .del x b => do
-    delVal (← lookupVar fr x)
-    execBody prog c fr jps b
-  | .set x i y b => do
-    let v ← lookupVar fr x
-    let w ← evalArg fr y
-    setFieldOf v i w
-    execBody prog c fr jps b
-  | .setTag x cidx b => do
-    setTagOf (← lookupVar fr x) cidx
-    execBody prog c fr jps b
-  | .case _ x _ alts => do
-    let tag ← caseTag (← lookupVar fr x)
-    match alts.find? (fun a => match a with
-        | .ctor i _ => i.cidx == tag
-        | .default _ => true) with
-    | some alt => execBody prog c fr jps alt.body
-    | none => throw s!"{c}: case 沒有符合的分支（tag={tag}）"
-  | .ret x => evalArg fr x
-  | .unreachable => throw s!"{c}: 執行到 unreachable"
-  | .sset x n off y _ b => do
-    let v ← lookupVar fr x
-    let w ← lookupVar fr y
-    setScalarOf v (8 * n + off) w
-    execBody prog c fr jps b
-  | .uset x i y b => do
-    let v ← lookupVar fr x
-    let w ← lookupVar fr y
-    setScalarOf v (8 * i) w
-    execBody prog c fr jps b
-
+partial def execBody (prog : Prog) (c0 : Name) (fr0 : Frame) (jps0 : JPs)
+    (b0 : IR.FnBody) : M Value := do
+  let mut c := c0
+  let mut fr := fr0
+  let mut jps := jps0
+  let mut b := b0
+  let mut result : Option Value := none
+  while result.isNone do
+    tick c (cmdName b)
+    match b with
+    -- 尾呼叫：`let x := f ...; ret x` 直接換掉目前的函式與環境，避免堆疊成長。
+    | .vdecl x _ (.fap callee ys) (.ret (.var r)) =>
+      if r.idx == x.idx then
+        if (externImpl? callee).isSome || callee == `IO.FS.Stream.putStrLn then
+          let v ← evalExpr prog fr (.fap callee ys)
+          result := some v
+        else
+          match prog callee with
+          | some (.fdecl _ xs _ body _) =>
+            let args ← evalArgs fr ys
+            if xs.size != args.size then
+              throw s!"{callee}: 參數數量不符（需要 {xs.size}，收到 {args.size}）"
+            fr := (xs.zip args).foldl
+              (fun m pv => m.insert pv.1.x.idx pv.2) RBMap.empty
+            jps := RBMap.empty
+            c := callee
+            b := body
+          | _ =>
+            let v ← evalExpr prog fr (.fap callee ys)
+            result := some v
+      else
+        let v ← evalExpr prog fr (.fap callee ys)
+        fr := fr.insert x.idx v
+        b := .ret (.var r)
+    | .vdecl x _ e body =>
+      let v ← evalExpr prog fr e
+      fr := fr.insert x.idx v
+      b := body
+    | .jdecl j xs v body =>
+      jps := jps.insert j.idx (xs, v)
+      b := body
+    | .jmp j ys =>
+      match jps.find? j.idx with
+      | some (xs, v) =>
+        let args ← evalArgs fr ys
+        fr := (xs.zip args).foldl (fun m pv => m.insert pv.1.x.idx pv.2) fr
+        b := v
+      | none => throw s!"{c}: jmp 到未宣告的 join point block_{j.idx}"
+    | .inc x n _ _ body =>
+      incVal (← lookupVar fr x) n
+      b := body
+    | .dec x _ _ _ body =>
+      decVal (← lookupVar fr x)
+      b := body
+    | .del x body =>
+      delVal (← lookupVar fr x)
+      b := body
+    | .set x i y body =>
+      let v ← lookupVar fr x
+      let w ← evalArg fr y
+      setFieldOf v i w
+      b := body
+    | .setTag x cidx body =>
+      setTagOf (← lookupVar fr x) cidx
+      b := body
+    | .case _ x _ alts =>
+      let tag ← caseTag (← lookupVar fr x)
+      match alts.find? (fun a => match a with
+          | .ctor i _ => i.cidx == tag
+          | .default _ => true) with
+      | some alt => b := alt.body
+      | none => throw s!"{c}: case 沒有符合的分支（tag={tag}）"
+    | .ret x => result := some (← evalArg fr x)
+    | .unreachable => throw s!"{c}: 執行到 unreachable"
+    | .sset x n off y _ body =>
+      let v ← lookupVar fr x
+      let w ← lookupVar fr y
+      setScalarOf v (8 * n + off) w
+      b := body
+    | .uset x i y body =>
+      let v ← lookupVar fr x
+      let w ← lookupVar fr y
+      setScalarOf v (8 * i) w
+      b := body
+  match result with
+  | some v => pure v
+  | none => throw s!"{c0}: 執行未產生結果"
 end
 
 end Rulean
