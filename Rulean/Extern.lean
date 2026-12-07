@@ -33,6 +33,180 @@ private def natArg (args : Array Value) (i : Nat) (who : String) : M Nat :=
   | some (.nat n) => pure n
   | _ => throw s!"{who}: 參數型別錯誤（需要 Nat）"
 
+private def intArg (args : Array Value) (i : Nat) (who : String) : M Int :=
+  match (args[i]? : Option Value) with
+  | some (.int n) => pure n
+  | some (.nat n) => pure (Int.ofNat n)
+  | _ => throw s!"{who}: 參數型別錯誤（需要 Int）"
+
+private def intOp (f : Int → Int → Int) (args : Array Value) : M Value := do
+  let a ← intArg args 0 "Int"
+  let b ← intArg args 1 "Int"
+  pure (.int (f a b))
+
+private def intCmp (f : Int → Int → Bool) (args : Array Value) : M Value := do
+  let a ← intArg args 0 "Int"
+  let b ← intArg args 1 "Int"
+  pure (boolVal (f a b))
+
+private def float32Arg (args : Array Value) (i : Nat) (who : String) : M Float32 :=
+  match (args[i]? : Option Value) with
+  | some (.float32 f) => pure f
+  | _ => throw s!"{who}: 參數型別錯誤（需要 Float32）"
+
+private def float32Bin (f : Float32 → Float32 → Float32) : Array Value → M Value := fun args => do
+  let a ← float32Arg args 0 "Float32"
+  let b ← float32Arg args 1 "Float32"
+  pure (.float32 (f a b))
+
+private def float32Un (f : Float32 → Float32) : Array Value → M Value := fun args => do
+  let a ← float32Arg args 0 "Float32"
+  pure (.float32 (f a))
+
+private def float32Cmp (f : Float32 → Float32 → Bool) : Array Value → M Value := fun args => do
+  let a ← float32Arg args 0 "Float32"
+  let b ← float32Arg args 1 "Float32"
+  pure (boolVal (f a b))
+
+private def bytesArg (args : Array Value) (i : Nat) (who : String) : M ByteArray :=
+  match (args[i]? : Option Value) with
+  | some (.bytes b) => pure b
+  | _ => throw s!"{who}: 參數型別錯誤（需要 ByteArray）"
+
+private def arrGet (args : Array Value) : M Value := do
+  let some a := (args[1]? : Option Value) | throw "Array.get!: 缺少陣列參數"
+  let i ← natArg args 2 "Array.get!"
+  match ← kindOf a "Array.get!" with
+  | .arr es => match es[i]? with
+    | some v => pure v
+    | none => throw s!"Array.get!: 索引 {i} 越界"
+  | _ => throw "Array.get!: 不是陣列"
+
+private def arrSet (args : Array Value) : M Value := do
+  let some a := (args[1]? : Option Value) | throw "Array.set!: 缺少陣列參數"
+  let i ← natArg args 2 "Array.set!"
+  let v := args.getD 3 .irrelevant
+  match a with
+  | .ptr addr => do
+    let o ← getObj addr
+    match o.kind with
+    | .arr es =>
+      if o.rc == 1 then
+        putObj addr { o with kind := .arr (es.set! i v) }
+        pure a
+      else
+        for e in es do incVal e
+        incVal v
+        decVal a
+        allocObj (.arr (es.set! i v))
+    | _ => throw "Array.set!: 不是陣列"
+  | _ => throw "Array.set!: 參數型別錯誤"
+
+/-- Array.append 的 `_redArg` 版本：左邊被消耗、右邊是借用。 -/
+private def arrAppend (args : Array Value) : M Value := do
+  let some a := (args[0]? : Option Value) | throw "Array.append: 缺少左陣列"
+  let some b := (args[1]? : Option Value) | throw "Array.append: 缺少右陣列"
+  let ea ← match ← kindOf a "Array.append" with
+    | .arr es => pure es
+    | _ => throw "Array.append: 左邊不是陣列"
+  let eb ← match ← kindOf b "Array.append" with
+    | .arr es => pure es
+    | _ => throw "Array.append: 右邊不是陣列"
+  for e in ea ++ eb do incVal e
+  decVal a
+  allocObj (.arr (ea ++ eb))
+
+/-- Array.extract 的 `_redArg` 版本：來源是借用。 -/
+private def arrExtract (args : Array Value) : M Value := do
+  let some a := (args[0]? : Option Value) | throw "Array.extract: 缺少陣列"
+  let i ← natArg args 1 "Array.extract"
+  let j ← natArg args 2 "Array.extract"
+  let es ← match ← kindOf a "Array.extract" with
+    | .arr es => pure es
+    | _ => throw "Array.extract: 不是陣列"
+  let out := es.extract i j
+  for e in out do incVal e
+  allocObj (.arr out)
+
+/-- ByteArray.mk：把 boxed UInt8 的 Array 轉成 ByteArray（消耗陣列）。 -/
+private def bytesMk (args : Array Value) : M Value := do
+  let some a := (args[0]? : Option Value) | throw "ByteArray.mk: 缺少陣列"
+  let es ← match ← kindOf a "ByteArray.mk" with
+    | .arr es => pure es
+    | _ => throw "ByteArray.mk: 不是陣列"
+  let data := es.map fun v => match v with
+    | .nat n => UInt8.ofNat n
+    | _ => 0
+  decVal a
+  pure (.bytes (ByteArray.mk data))
+
+/-- 可擴充的外部函式登錄項目。 -/
+structure Entry where
+  name : String
+  impl : Array Value → M Value
+
+private def lookupEntry (entries : Array Entry) (s : String) : Option (Array Value → M Value) :=
+  entries.findSome? fun e => if e.name == s then some e.impl else none
+
+/-- v0.4 新增的外部函式；獨立成 registry，方便之後繼續擴充。 -/
+private def registry : Array Entry := #[
+  ⟨"Int.add", intOp (· + ·)⟩,
+  ⟨"Int.sub", intOp (· - ·)⟩,
+  ⟨"Int.mul", intOp (· * ·)⟩,
+  ⟨"Int.neg", fun args => do pure (.int (-(← intArg args 0 "Int.neg")))⟩,
+  ⟨"Int.natAbs", fun args => do pure (.nat (← intArg args 0 "Int.natAbs").natAbs)⟩,
+  ⟨"Int.toNat", fun args => do pure (.nat (← intArg args 0 "Int.toNat").toNat)⟩,
+  ⟨"Int.ofNat", fun args => do pure (.int (Int.ofNat (← natArg args 0 "Int.ofNat")))⟩,
+  ⟨"Int.repr", fun args => do pure (.str (toString (← intArg args 0 "Int.repr")))⟩,
+  ⟨"Int.decEq", intCmp (· == ·)⟩,
+  ⟨"Int.decLt", intCmp (· < ·)⟩,
+  ⟨"Int.decLe", intCmp (· ≤ ·)⟩,
+  ⟨"Float32.add", float32Bin (· + ·)⟩,
+  ⟨"Float32.sub", float32Bin (· - ·)⟩,
+  ⟨"Float32.mul", float32Bin (· * ·)⟩,
+  ⟨"Float32.div", float32Bin (· / ·)⟩,
+  ⟨"Float32.neg", float32Un (fun x => -x)⟩,
+  ⟨"Float32.sqrt", float32Un Float32.sqrt⟩,
+  ⟨"Float32.floor", float32Un Float32.floor⟩,
+  ⟨"Float32.ceil", float32Un Float32.ceil⟩,
+  ⟨"Float32.exp", float32Un Float32.exp⟩,
+  ⟨"Float32.log", float32Un Float32.log⟩,
+  ⟨"Float32.sin", float32Un Float32.sin⟩,
+  ⟨"Float32.cos", float32Un Float32.cos⟩,
+  ⟨"Float32.decLt", float32Cmp (fun a b => decide (a < b))⟩,
+  ⟨"Float32.decLe", float32Cmp (fun a b => decide (a ≤ b))⟩,
+  ⟨"Float32.beq", float32Cmp (· == ·)⟩,
+  ⟨"Float32.ofNat", fun args => do pure (.float32 (Float32.ofNat (← natArg args 0 "Float32.ofNat")))⟩,
+  ⟨"Float32.ofScientific", fun args => do
+      let m ← natArg args 0 "Float32.ofScientific"
+      let sign ← natArg args 1 "Float32.ofScientific"
+      let e ← natArg args 2 "Float32.ofScientific"
+      pure (.float32 (Float32.ofScientific m (sign != 0) e))⟩,
+  ⟨"Float32.toString", fun args => do pure (.str (Float32.toString (← float32Arg args 0 "Float32.toString")))⟩,
+  ⟨"Float32.toUInt64", fun args => do pure (.nat (← float32Arg args 0 "Float32.toUInt64").toUInt64.toNat)⟩,
+  ⟨"ByteArray.mk", bytesMk⟩,
+  ⟨"ByteArray.size", fun args => do pure (.nat (← bytesArg args 0 "ByteArray.size").size)⟩,
+  ⟨"ByteArray.get!", fun args => do
+      let b ← bytesArg args 0 "ByteArray.get!"
+      let i ← natArg args 1 "ByteArray.get!"
+      pure (.nat (b.get! i).toNat)⟩,
+  ⟨"ByteArray.set!", fun args => do
+      let b ← bytesArg args 0 "ByteArray.set!"
+      let i ← natArg args 1 "ByteArray.set!"
+      let v ← natArg args 2 "ByteArray.set!"
+      pure (.bytes (b.set! i (UInt8.ofNat v)))⟩,
+  ⟨"ByteArray.push", fun args => do
+      let b ← bytesArg args 0 "ByteArray.push"
+      let v ← natArg args 1 "ByteArray.push"
+      pure (.bytes (b.push (UInt8.ofNat v)))⟩,
+  ⟨"Array.get!", arrGet⟩,
+  ⟨"Array.getInternalBorrowed", arrGet⟩,
+  ⟨"Array.getInternal", arrGet⟩,
+  ⟨"Array.set!", arrSet⟩,
+  ⟨"Array.append._redArg", arrAppend⟩,
+  ⟨"Array.extract._redArg", arrExtract⟩
+]
+
 /-- Array.push ◾ a v：獨占時原地修改，共享時複製（與 Lean 的 lean_array_push 相同語意）。 -/
 private def arrPush (args : Array Value) : M Value := do
   let some a := (args[1]? : Option Value) | throw "Array.push: 缺少陣列參數"
@@ -252,10 +426,13 @@ private def externTable (s : String) : Option (Array Value → M Value) :=
       pure (.nat f.toUInt64.toNat)
   | _ => none
 
-/-- 外部函式的查找：先試無號整數運算，再查其餘的實作表。 -/
-def externImpl? (c : Name) : Option (Array Value → M Value) :=
+/-- 外部函式的查找：先試無號整數運算，再查 registry，最後查內建實作表。 -/
+def externImplWith (extra : Array Entry) (c : Name) : Option (Array Value → M Value) :=
   let s := c.toString
   let fromUInt := (uintInfo? s).bind fun p => uintOp p.1 p.2
-  fromUInt <|> externTable s
+  fromUInt <|> lookupEntry registry s <|> lookupEntry extra s <|> externTable s
+
+def externImpl? (c : Name) : Option (Array Value → M Value) :=
+  externImplWith #[] c
 
 end Rulean

@@ -7,8 +7,11 @@ namespace Rulean
 /-- 執行期值：純量直接存放，物件以堆積位址參照。 -/
 inductive Value where
   | nat (n : Nat)
+  | int (i : Int)
   | float (f : Float)
+  | float32 (f : Float32)
   | str (s : String)
+  | bytes (b : ByteArray)
   | ptr (addr : Nat)
   | irrelevant
   deriving Inhabited

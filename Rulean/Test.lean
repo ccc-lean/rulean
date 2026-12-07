@@ -40,8 +40,11 @@ def arrOf (v : Value) : M (Array Nat) := do
 partial def showVal (v : Value) : M String := do
   match v with
   | .nat n => pure (toString n)
+  | .int i => pure (toString i)
   | .float f => pure (toString f)
+  | .float32 f => pure (toString f)
   | .str s => pure s!"\"{s}\""
+  | .bytes b => pure s!"<bytes {b.size}>"
   | .irrelevant => pure "◇"
   | .ptr _ =>
     match ← kindOf v "show" with
@@ -208,6 +211,64 @@ def tDiffU32Pair (env : Environment) : M String := do
   decVal p
   let rn ← natOf r
   pure (if rn == (pairU32Sum (pairU32 3 4)).toNat then "match" else "mismatch")
+
+/-- v0.4：Int 算術。 -/
+def tIntCalc (env : Environment) : M String := do
+  let r ← callFn (IR.findEnvDecl env) `intCalc #[.int 3, .int (-5)]
+  let got ← showVal r
+  pure (if got == toString (intCalc 3 (-5)) then "match" else got)
+
+/-- v0.4：Int 比較、字串與轉換。 -/
+def tIntMisc (env : Environment) : M String := do
+  let lt ← callFn (IR.findEnvDecl env) `intCmp #[.int 3, .int (-5)]
+  let str ← callFn (IR.findEnvDecl env) `intStr #[.int (-5)]
+  let nat ← callFn (IR.findEnvDecl env) `intNat #[.int (-5)]
+  let got ← showVal lt
+  let strGot ← showVal str
+  let natGot ← showVal nat
+  let expected := s!"{if intCmp 3 (-5) then 1 else 0} \
+    \"{intStr (-5)}\" {intNat (-5)}"
+  pure (if s!"{got} {strGot} {natGot}" == expected then "match" else "mismatch")
+
+/-- v0.4：Float32 算術與字串。 -/
+def tFloat32 (env : Environment) : M String := do
+  let a : Float32 := 3.0
+  let b : Float32 := 4.0
+  let r ← callFn (IR.findEnvDecl env) `f32Calc #[.float32 a, .float32 b]
+  let s ← callFn (IR.findEnvDecl env) `f32Str #[.float32 2.5]
+  let got ← showVal r
+  let strGot ← showVal s
+  let expected := s!"{f32Calc a b} \"{f32Str 2.5}\""
+  pure (if s!"{got} {strGot}" == expected then "match" else "mismatch")
+
+/-- v0.4：ByteArray 建立、讀取與 push。 -/
+def tByteArray (env : Environment) : M String := do
+  let b ← callFn (IR.findEnvDecl env) `baMake #[.nat 5]
+  let sum ← callFn (IR.findEnvDecl env) `baSum #[b]
+  let b2 ← callFn (IR.findEnvDecl env) `baPushOne #[b]
+  let size ← callFn (IR.findEnvDecl env) `baSize #[b2]
+  let sumGot ← showVal sum
+  let sizeGot ← showVal size
+  let expected := s!"{baSum (baMake 5)} {baSize (baPushOne (baMake 5))}"
+  pure (if s!"{sumGot} {sizeGot}" == expected then "match" else "mismatch")
+
+/-- v0.4：Array 的 set/get/append/extract。 -/
+def tArrayOps (env : Environment) : M String := do
+  let a0 ← callFn (IR.findEnvDecl env) `Array.mkEmpty #[.irrelevant, .nat 0]
+  let a1 ← callFn (IR.findEnvDecl env) `buildArr #[.nat 3, a0]  -- a0 被消耗
+  let a2 ← callFn (IR.findEnvDecl env) `arrSetOne #[a1]        -- a1 被消耗
+  let v ← callFn (IR.findEnvDecl env) `arrGetOne #[a2]         -- a2 借用
+  let b ← callFn (IR.findEnvDecl env) `Array.mkEmpty #[.irrelevant, .nat 0]
+  let b1 ← callFn (IR.findEnvDecl env) `buildArr #[.nat 2, b]
+  let c ← callFn (IR.findEnvDecl env) `arrAppendOne #[a2, b1]  -- a2 消耗、b1 借用
+  let xs ← arrOf c
+  let e ← callFn (IR.findEnvDecl env) `arrExtractOne #[c]      -- c 借用
+  let ys ← arrOf e
+  decVal c
+  decVal b1
+  let expected := s!"{arrGetOne (arrSetOne (buildArr 3 #[]))} \
+    {arrAppendOne (arrSetOne (buildArr 3 #[])) #[1, 0]} {arrExtractOne (arrAppendOne (arrSetOne (buildArr 3 #[])) #[1, 0])}"
+  pure (if s!"{← natOf v} {xs} {ys}" == expected then "match" else "mismatch")
 
 /-- v0.2：步數上限會產生資源耗盡錯誤。 -/
 def tStepLimit (env : Environment) : M String := do
@@ -504,7 +565,12 @@ def tFailIO (env : Environment) : M String := do
     ("差分 Small（v0.3）",          tDiffSmall env,      "match"),
     ("差分 UInt32 乘積（v0.3）",     tDiffU32Pair env,    "match"),
     ("RT pairSum（v0.3）",          tRTPair env,         "match"),
-    ("RT Option（v0.3）",           tRTOption env,       "match")
+    ("RT Option（v0.3）",           tRTOption env,       "match"),
+    ("Int 算術（v0.4）",            tIntCalc env,        "match"),
+    ("Int 比較/字串/轉換（v0.4）",   tIntMisc env,        "match"),
+    ("Float32（v0.4）",             tFloat32 env,        "match"),
+    ("ByteArray（v0.4）",           tByteArray env,      "match"),
+    ("Array 操作（v0.4）",          tArrayOps env,       "match")
   ]
   let mut passed := 0
   for (label, t, expected) in cases do

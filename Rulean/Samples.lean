@@ -111,3 +111,31 @@ def smallSum (s : Small) : Nat := s.x.toNat + s.y.toNat
 def pairU32 (a b : UInt32) : UInt32 × UInt32 := (a, b)
 
 def pairU32Sum (p : UInt32 × UInt32) : UInt32 := p.1 + p.2
+
+def intCalc (a b : Int) : Int := (a + b) * -2
+
+def intCmp (a b : Int) : Bool := a < b
+
+def intStr (a : Int) : String := toString a
+
+def intNat (a : Int) : Nat := a.toNat
+
+def f32Calc (a b : Float32) : Float32 := (a + b) * Float32.ofNat 2 - a.sqrt
+
+def f32Str (a : Float32) : String := toString a
+
+def baMake (n : Nat) : ByteArray := ByteArray.mk #[n.toUInt8, 2]
+
+def baSum (b : ByteArray) : Nat := (b.get! 0).toNat + (b.get! 1).toNat
+
+def baPushOne (b : ByteArray) : ByteArray := b.push 9
+
+def arrSetOne (a : Array Nat) : Array Nat := a.set! 0 42
+
+def arrGetOne (a : Array Nat) : Nat := a.getD 0 0
+
+def arrAppendOne (a b : Array Nat) : Array Nat := a ++ b
+
+def arrExtractOne (a : Array Nat) : Array Nat := a.extract 1 3
+
+def baSize (b : ByteArray) : Nat := b.size

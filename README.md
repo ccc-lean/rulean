@@ -17,10 +17,15 @@
 - **外部函式**：
   - `Nat`：`add`、`sub`、`mul`、`decEq`、`decLt`、`reprFast`
   - `UInt8`/`UInt16`/`UInt32`/`UInt64`/`USize`：算術、比較、位元運算、位移、轉換（固定寬度的模運算）
+  - `Int`：`add`、`sub`、`mul`、`neg`、`natAbs`、`toNat`、`ofNat`、`repr`、比較
   - `String`：`append`、`length`、`push`
-  - `Array`：`mkEmpty`、`size`、`push`
+  - `Array`：`mkEmpty`、`size`、`push`、`get!`/`getInternal`、`set!`、`append`、`extract`
+  - `ByteArray`：`mk`、`size`、`get!`、`set!`、`push`
   - `Float`：`add`、`sub`、`mul`、`div`、`neg`、`sqrt`、`floor`、`ceil`、`exp`、`log`、`sin`、`cos`、比較、`ofNat`、`ofScientific`（浮點數字面值）、`toString`、`toUInt64`
+  - `Float32`：與 `Float` 對稱的算術、比較、`ofNat`、`ofScientific`、`toString`、`toUInt64`
   - `IO`：`getStdin`、`getStdout`、`getStderr`，以及 `IO.FS.Stream.putStrLn`、`IO.Error.toString`
+- **外部函式 registry**：`Rulean/Extern.lean` 的 `registry` 集中登錄新增函式，並提供
+  `externImplWith` 供之後擴充
 - **序列化**：把入口函式與它用到的 IR 打包成 `.ir` 文字檔
 
 ## 需求
@@ -50,7 +55,7 @@ lake build Rulean
 lake env lean Rulean/Test.lean
 ```
 
-應該看到 `56/56 通過`。測試涵蓋：
+應該看到 `61/61 通過`。測試涵蓋：
 
 - 第一版的 `sumList`、`sumListAcc`（`case`、`proj`、`fap`）
 - join point（`headOr`）
@@ -64,6 +69,7 @@ lake env lean Rulean/Test.lean
 - 序列化往返（編碼 → 解碼 → 執行），以及拒絕損壞的 `.ir` 檔
 - v0.2 的執行限制（步數／堆積上限）、執行軌跡與 `DeclInfo` 往返
 - v0.3 的差分測試：乘積型別、`Option`、`Except`、巢狀純量結構與 `box`/`unbox`
+- v0.4 的 `Int`、`Float32`、`ByteArray`、`Array.set!`/`get`/`append`/`extract`
 
 另外，`Rulean/Run.lean` 會在編譯期執行 `mainIO`，並把它的輸出印到建置紀錄中：
 
@@ -155,11 +161,11 @@ rulean/
 ├── Rulean.lean            # library 根模組，匯入所有子模組
 ├── Rulean/
 │   ├── Heap.lean          # Value、堆積、引用計數、純量欄位
-│   ├── Extern.lean        # 外部函式的實作表（Nat、UInt、String、Array、IO）
+│   ├── Extern.lean        # 外部函式實作與可擴充 registry（Int、Float32、ByteArray、IO 等）
 │   ├── Interp.lean        # IR 解譯器：callFn、execBody、runIO 等
 │   ├── Serialize.lean     # .ir 格式的編碼/解碼、傳遞閉包收集（reachable）
 │   ├── Samples.lean       # 範例 Lean 函式
-│   ├── Test.lean          # 測試（56 個案例）
+│   ├── Test.lean          # 測試（61 個案例）
 │   ├── Run.lean           # 編譯期執行 mainIO 並印出輸出
 │   ├── Fuzz.lean          # 以損壞/截斷輸入測試序列化解碼器
 │   └── Dump.lean          # IR 傾印工具：列印指定名稱的 IR（需自行修改名稱清單）
